@@ -5,10 +5,12 @@ import { CiaLogo } from './CiaLogo';
 import { Icon } from './Icon';
 import { CommandMenu } from './CommandMenu';
 import { AccountMenu } from './AccountMenu';
+import { BackButton } from './BackButton';
 import { navigation } from '../lib/navigation';
 import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { isLocalDemoEnabled } from '../lib/demo-mode';
 import { clearSession, getSessionUser, setSessionUser, type SessionUser } from '../lib/session';
 
 type Theme = 'light' | 'dark';
@@ -33,36 +35,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const lastPath = useRef<string | null>(null);
-  const traversingHistory = useRef(false);
-
-  useEffect(() => {
-    const onPopState = () => { traversingHistory.current = window.location.pathname !== lastPath.current; };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    // Mark entries reached inside the app without changing Next's history data.
-    // Existing entries retain their marker when traversed or reloaded.
-    if (lastPath.current && lastPath.current !== pathname && !traversingHistory.current) {
-      window.history.replaceState({ ...window.history.state, inventoryCanGoBack: lastPath.current !== '/login' }, '');
-    }
-    lastPath.current = pathname;
-    traversingHistory.current = false;
-  }, [pathname]);
-
-  function goBack() {
-    if (window.history.state?.inventoryCanGoBack) {
-      router.back();
-      return;
-    }
-    const segments = pathname.split('/').filter(Boolean);
-    const fallback = segments.length > 1 ? `/${segments.slice(0, -1).join('/')}` : '/';
-    // Replacing a direct entry does not create a previous in-app history entry.
-    traversingHistory.current = true;
-    router.replace(fallback);
-  }
 
   useEffect(() => {
     setCollapsed(localStorage.getItem('inventory_sidebar_collapsed') === 'true');
@@ -187,7 +159,8 @@ export function Shell({ children }: { children: ReactNode }) {
   if (!ready) return <main className="center app-loading" role="status" aria-label="Carregando inventário"><CiaLogo size={52} /><div className="loader" /><p>Preparando seu espaço de trabalho…</p></main>;
 
   const visibleLinks = navigation.filter(item => !item.roles || (user && item.roles.includes(user.role)));
-  const currentPage = navigation.find(item => item.href === pathname || (item.href !== '/' && pathname.startsWith(item.href + '/')))?.label || 'Inventário';
+  const currentNavigation = navigation.find(item => item.href === pathname || (item.href !== '/' && pathname.startsWith(item.href + '/')));
+  const currentPage = currentNavigation?.label || 'Inventário';
 
   return (
     <div className={`app-shell modern-workspace${menuOpen ? ' menu-open' : ''}${collapsed ? ' sidebar-collapsed' : ''}`}>
@@ -215,9 +188,9 @@ export function Shell({ children }: { children: ReactNode }) {
           {['Workspace', 'Organização', 'Administração'].map(group => visibleLinks.some(item => item.group === group) && <div className="nav-group" key={group}>
           <div className="nav-label">{group}</div>
           {visibleLinks.filter(item => item.group === group).map(item => (
-            <Link key={item.href} href={item.href} title={collapsed && !isMobile ? item.label : undefined} aria-label={item.label} onClick={() => setMenuOpen(false)} aria-current={(pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href + '/'))) ? 'page' : undefined} className={(pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href + '/'))) ? 'active' : ''}>
+            <Link key={item.href} href={item.href} data-module={item.module} title={collapsed && !isMobile ? item.label : undefined} aria-label={item.label} onClick={() => setMenuOpen(false)} aria-current={(pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href + '/'))) ? 'page' : undefined} className={(pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href + '/'))) ? 'active' : ''}>
               <Icon name={item.icon} />
-              <span>{item.label}</span>
+              <span className="nav-item-copy">{item.label}{item.description && <small>{item.description}</small>}</span>
               <span className="nav-active-dot" aria-hidden="true" />
             </Link>
           ))}
@@ -230,12 +203,12 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <main className="main-area">
+      <main className="main-area module-page" data-module={currentNavigation?.module || 'overview'}>
         <header className="topbar">
           <div className="topbar-location">
             <button ref={menuButton} type="button" className="menu-button" aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} aria-controls="main-navigation" onClick={() => setMenuOpen(!menuOpen)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
             <button type="button" className="sidebar-collapse" onClick={toggleSidebar} aria-label={collapsed ? 'Expandir navegação' : 'Recolher navegação'} aria-expanded={!collapsed}><Icon name="panel" /></button>
-            {pathname !== '/' && <button type="button" className="page-back-button" onClick={goBack} aria-label="Voltar à página anterior" title="Voltar à página anterior"><Icon name="arrow-left" /><span>Voltar</span></button>}
+            {pathname !== '/' && <BackButton className="page-back-button" />}
             <span className="breadcrumb-root"><Link href="/">Workspace</Link><span aria-hidden="true">/</span></span><strong className="breadcrumb-current">{currentPage}</strong>
           </div>
           <div className="topbar-actions" inert={isMobile && menuOpen}>
@@ -253,6 +226,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <AccountMenu user={user} onSignOut={() => { clearSession(); setReady(false); setUser(null); router.replace('/login'); }} />
           </div>
         </header>
+        {isLocalDemoEnabled() && <div className="notice notice-info" role="status" style={{ margin: '12px 16px 0' }}><strong>Demonstração local</strong> · Dados fictícios, sem banco de dados. Disponível apenas para consulta.</div>}
         {!online && <div className="connection-notice" role="status"><Icon name="alert" />Você está sem conexão. Reconecte para consultar ou salvar alterações.</div>}
         <div className="content" id="main-content" tabIndex={-1} inert={isMobile && menuOpen}>{children}</div>
       </main>

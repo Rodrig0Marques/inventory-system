@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { api, getToken } from '../../lib/api';
+import { isLocalDemoEnabled } from '../../lib/demo-mode';
 import { getSessionUser, hasPermission } from '../../lib/session';
 import { ImportReport } from '../../components/ImportReport';
 
@@ -77,6 +78,7 @@ export default function ImportsPage() {
 
   async function analyze(event: FormEvent) {
     event.preventDefault(); if (!file) return;
+    if (isLocalDemoEnabled()) { setError('Importação indisponível na demonstração local. Nenhum arquivo foi enviado.'); return; }
     setMessage(''); setError(''); setPreview(null); setAnalyzing(true);
     try {
       const body = new FormData(); body.append('file', file);
@@ -89,6 +91,7 @@ export default function ImportsPage() {
   }
 
   async function importValidRows() {
+    if (isLocalDemoEnabled()) { setError('Importação indisponível na demonstração local. Nenhum arquivo foi enviado.'); return; }
     if (!file || !preview || preview.validRows === 0) return;
     setMessage(''); setError(''); setUploading(true);
     try {
@@ -104,6 +107,7 @@ export default function ImportsPage() {
   }
 
   async function downloadTemplate() {
+    if (isLocalDemoEnabled()) { setError('O download de modelos não está disponível na demonstração local.'); return; }
     setDownloading(true); setError('');
     try {
       const path = mode === 'ASSET' ? '/imports/template' : '/imports/non-patrimonial/template';

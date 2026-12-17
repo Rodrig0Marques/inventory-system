@@ -3,7 +3,9 @@ import { CustomFieldType, PermissionCode } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../plugins/prisma.js';
 import { audit } from '../../utils/audit.js';
-import { descendants, poolScope } from '../../utils/access.js';
+import { serial } from '../../utils/transaction.js';
+import { assertCategoryKind, effectiveKind } from '../stock/classification.js';
+import { descendants, fail, poolScope } from '../../utils/access.js';
 
 export async function categoryRoutes(app: FastifyInstance) {
   app.addHook('onRequest', app.authenticate);
@@ -20,57 +22,53 @@ export async function categoryRoutes(app: FastifyInstance) {
     return categories.map(category => {
       const ids = new Set(descendants(categories, category.id));
       const children = categories.filter(item => ids.has(item.id));
-      return { ...category, assetTotal: children.reduce((sum, item) => sum + item._count.assets, 0), nonPatrimonialTotal: children.reduce((sum, item) => sum + item._count.nonPatrimonialItems, 0) };
+      return { ...category, effectiveKind: effectiveKind(categories, category.id), assetTotal: children.reduce((sum, item) => sum + item._count.assets, 0), nonPatrimonialTotal: children.reduce((sum, item) => sum + item._count.nonPatrimonialItems, 0) };
     });
   });
 
+  const categoryInput = z.object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(4000).optional().nullable(),
+    parentId: z.string().min(1).optional().nullable(),
+    itemKind: z.enum(['STOCK_ITEM', 'COMPONENT']).optional().nullable(),
+  });
+
   app.post('/', { preHandler: app.requirePermission(PermissionCode.CATEGORY_CREATE) }, async (request, reply) => {
-    const data = z.object({
-      name: z.string().trim().min(1),
-      description: z.string().trim().optional().nullable(),
-      parentId: z.string().min(1).optional().nullable(),
-    }).parse(request.body);
-
-    if (data.parentId && !await prisma.category.findUnique({ where: { id: data.parentId } })) return reply.status(400).send({ message: 'Categoria pai não encontrada.' });
-    const existing = await prisma.category.findUnique({ where: { name: data.name } });
-    if (existing) return reply.status(409).send({ message: 'Já existe uma categoria com esse nome' });
-
-    const result = await prisma.category.create({ data });
-    await audit(request, 'CREATE', 'Category', result.id, undefined, result);
+    const data = categoryInput.parse(request.body);
+    const result = await serial(async tx => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('category-tree'))`;
+      const categories = await tx.category.findMany();
+      if (data.parentId && !categories.some(c => c.id === data.parentId)) fail(400, 'Categoria pai não encontrada.');
+      if (categories.some(c => c.name === data.name && c.parentId === (data.parentId ?? null))) fail(409, 'Já existe uma categoria com esse nome neste nível.');
+      effectiveKind([...categories, { ...data, id: 'new-category', parentId: data.parentId ?? null, itemKind: data.itemKind ?? null }], 'new-category');
+      const category = await tx.category.create({ data });
+      await audit(request, 'CREATE', 'Category', category.id, undefined, category, tx);
+      return category;
+    });
     return reply.status(201).send(result);
   });
 
-  app.put('/:id', { preHandler: app.requirePermission(PermissionCode.CATEGORY_EDIT) }, async (request, reply) => {
+  app.put('/:id', { preHandler: app.requirePermission(PermissionCode.CATEGORY_EDIT) }, async request => {
     const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
-    const data = z.object({
-      name: z.string().trim().min(1).max(200).optional(),
-      description: z.string().trim().max(4000).optional().nullable(),
-      parentId: z.string().min(1).optional().nullable(),
-    }).refine(value => Object.keys(value).length > 0, { message: 'Informe ao menos um campo para alterar.' }).parse(request.body);
-
-    const before = await prisma.category.findUnique({ where: { id } });
-    if (!before) return reply.status(404).send({ message: 'Categoria não encontrada' });
-
-    if (data.name && data.name !== before.name) {
-      const duplicate = await prisma.category.findUnique({ where: { name: data.name } });
-      if (duplicate) return reply.status(409).send({ message: 'Já existe uma categoria com esse nome' });
-    }
-
-    if (data.parentId !== undefined) {
-      if (data.parentId === id) return reply.status(400).send({ message: 'Uma categoria não pode ser pai dela mesma.' });
-      if (data.parentId) {
-        const parent = await prisma.category.findUnique({ where: { id: data.parentId } });
-        if (!parent) return reply.status(400).send({ message: 'Categoria pai não encontrada.' });
-        const categories = await prisma.category.findMany({ select: { id: true, parentId: true } });
-        if (descendants(categories, id).includes(data.parentId)) {
-          return reply.status(400).send({ message: 'A categoria pai não pode ser uma subcategoria da própria categoria.' });
-        }
-      }
-    }
-
-    const result = await prisma.category.update({ where: { id }, data });
-    await audit(request, 'UPDATE', 'Category', id, before, result);
-    return reply.send(result);
+    const data = categoryInput.partial().refine(value => Object.keys(value).length > 0, { message: 'Informe ao menos um campo para alterar.' }).parse(request.body);
+    return serial(async tx => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('category-tree'))`;
+      const categories = await tx.category.findMany();
+      const before = categories.find(c => c.id === id);
+      if (!before) fail(404, 'Categoria não encontrada.');
+      const next = { ...before, ...data };
+      if (next.parentId && !categories.some(c => c.id === next.parentId)) fail(400, 'Categoria pai não encontrada.');
+      if (next.parentId && descendants(categories, id).includes(next.parentId)) fail(400, 'Uma categoria não pode ser movida para sua própria subcategoria.');
+      if (categories.some(c => c.id !== id && c.name === next.name && c.parentId === next.parentId)) fail(409, 'Já existe uma categoria com esse nome neste nível.');
+      const tree = categories.map(c => c.id === id ? next : c);
+      const branch = descendants(tree, id);
+      for (const categoryId of branch) effectiveKind(tree, categoryId);
+      const profiles = await tx.itemProfile.findMany({ where: { categoryId: { in: branch } }, select: { categoryId: true, kind: true } });
+      for (const profile of profiles) assertCategoryKind(tree, profile.categoryId, profile.kind);
+      const after = await tx.category.update({ where: { id }, data });
+      await audit(request, 'UPDATE', 'Category', id, before, after, tx);
+      return after;
+    });
   });
 
   app.delete('/:id', { preHandler: app.requirePermission(PermissionCode.CATEGORY_DELETE) }, async (request, reply) => {

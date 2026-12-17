@@ -79,7 +79,7 @@ export default function Dashboard() {
   ];
   const shortcuts: Array<{ href: string; icon: IconName; label: string; description: string }> = [
     { href: '/assets', icon: 'search', label: 'Explorar ativos', description: 'Localize um patrimônio' },
-    { href: '/stock', icon: 'layers', label: 'Estoque e componentes', description: 'Consulte saldos e movimentações' },
+    { href: '/stock', icon: 'layers', label: 'Estoque', description: 'Consulte saldos e movimentações' },
     canImport
       ? { href: '/imports', icon: 'upload', label: 'Importar planilha', description: 'Traga seus dados para cá' }
       : { href: '/pools', icon: 'grid', label: 'Explorar setores', description: 'Consulte a organização dos ativos' },

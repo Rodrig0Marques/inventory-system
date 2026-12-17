@@ -1,6 +1,6 @@
 # Inventory System v7.5
 
-Sistema corporativo de inventario e gestao patrimonial com separacao entre **Ativos** e **Estoque/Componentes**, controle por Pool e permissoes granulares por usuario.
+Sistema corporativo de inventario e gestao patrimonial com **Ativos**, **Estoque** e **Componentes** separados, controle por Pool e permissoes granulares por usuario.
 
 ## Stack
 
@@ -25,17 +25,55 @@ A tela **Ativos** e o ponto central para consulta e possui filtros por:
 - Categoria;
 - Status.
 
-### Estoque e componentes
-Itens mantidos em saldo ou instalados em ativos, como memoria RAM, SSD, fontes, cabos e pecas de reposicao.
+### Estoque
+A tela **Estoque** (`/stock`) controla itens completos estocaveis: fones de ouvido,
+teclados, mouses, monitores e computadores montados. Possui cadastro, saldo
+disponivel, entradas, baixas, transferencias e historico proprios.
+Esses itens nao podem ser instalados como componentes de um ativo.
 
-A tela **Estoque e componentes** concentra:
+### Componentes
+A tela **Componentes** (`/components`) controla pecas internas de maquinas:
+memoria RAM, processadores, placas-mae e armazenamento interno.
+Possui cadastro tecnico, saldos disponivel/instalado, entradas, baixas,
+transferencias, historico e associacao aos ativos.
 
-- perfis de componentes;
-- saldo disponivel;
-- unidades instaladas;
-- entradas e baixas;
-- associacao a ativos;
-- historico de movimentacoes.
+Cada novo cadastro recebe seu tipo explicitamente e comeca com saldo zero;
+registre entradas na propria pagina. Saldos e historicos sao filtrados pelo tipo
+persistido (`STOCK_ITEM` ou `COMPONENT`), inclusive na API. As duas telas usam
+a permissao `STOCK_MANAGE` e respeitam os setores do usuario.
+
+### Categorias e pastas
+`/structure` organiza os grupos e especificacoes, por exemplo:
+
+- Memoria RAM / DDR4 / 4 GB
+- Memoria RAM / DDR3 / 4 GB
+- Perifericos / Fones de ouvido
+
+Os nomes sao unicos entre categorias irmas; folhas iguais em ramos diferentes
+sao permitidas. Categorias podem ser gerais ou exclusivas de Estoque/Componentes;
+essa restricao e herdada pelas subcategorias. Alteracoes de hierarquia nao podem
+contrariar os itens ja vinculados. Pastas e subpastas organizam os cadastros
+dentro de cada setor, e o filtro de pasta inclui suas descendentes.
+Nas importacoes de ativos e nao patrimoniados, use o caminho completo quando
+o nome da categoria for ambiguo; os modelos XLSX ja exibem esses caminhos.
+
+### Atualizacao de uma base existente (separacao dos modulos)
+Antes de iniciar o backend atualizado sobre uma base antiga, pare as escritas,
+faca backup e execute uma unica vez, a partir da pasta `backend`:
+
+```powershell
+npx prisma db execute --schema prisma/schema.prisma --file prisma/updates/20261217_item_domains.sql
+npm run prisma:generate
+```
+
+O script preserva IDs, quantidades e movimentacoes. Cadastros com historico real
+de instalacao tornam-se componentes; os demais ficam `UNCLASSIFIED` e aparecem
+em **Categorias e pastas > Cadastros antigos para revisar**, fora dos totais dos
+dois modulos ate a classificacao manual. A revisao preserva o saldo e o historico,
+exige `STOCK_MANAGE` e nao permite transformar um cadastro com instalacoes em
+item de estoque. O modulo de um cadastro ja classificado nao muda por edicao.
+Nao execute esse script sobre uma base nova ja criada com o schema atualizado.
+Nao e necessario resetar o banco nem aceitar perda de dados no `db push`.
 
 ### Pools
 Pools representam setores, unidades ou agrupamentos. Cada Pool pode possuir ativos, pastas e estoque.
@@ -101,6 +139,21 @@ Com `GLOBAL_DASHBOARD_STATS`, estes indicadores consideram todos os Pools:
 Distribuicao por Pool e categorias continuam seguindo o escopo normal do usuario.
 
 ## Instalacao local
+
+### Demonstracao do frontend sem banco
+
+Crie `frontend/.env.local` com `NEXT_PUBLIC_LOCAL_DEMO=true` e execute
+`npm run dev:frontend`. Abra `http://localhost:3000/login` e entre com
+**admin@local.test** / **Demo123!**.
+
+Esse modo mostra dados ficticios para revisar a interface, principalmente
+**Categorias e pastas**, **Estoque** e **Componentes**, sem backend ou banco.
+Permite apenas consulta; operacoes de gravacao exibem uma mensagem e nao sao
+enviadas ao servidor. Algumas consultas detalhadas nao estao disponiveis.
+Funciona apenas em desenvolvimento em `localhost`, `127.0.0.1` ou `::1`;
+fica desabilitado no build de producao mesmo com a variavel ativada.
+Para voltar ao login normal, defina `NEXT_PUBLIC_LOCAL_DEMO=false`, reinicie
+o frontend e entre com uma conta real.
 
 Copie o exemplo de ambiente:
 

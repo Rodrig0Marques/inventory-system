@@ -2,7 +2,9 @@
 
 import { CiaLogo } from '../../components/CiaLogo';
 import { Icon } from '../../components/Icon';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import { api } from '../../lib/api';
+import { isLocalDemoEnabled } from '../../lib/demo-mode';
 import { useRouter } from 'next/navigation';
 import { setSession, type SessionUser } from '../../lib/session';
 
@@ -14,6 +16,9 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [motionPaused, setMotionPaused] = useState(false);
+  const [demo, setDemo] = useState(false);
+
+  useEffect(() => { setDemo(isLocalDemoEnabled()); }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -21,21 +26,15 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3333'}/auth/login`, {
+      const data = await api<{ token: string; user: SessionUser }>('/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        setError(data.message || 'Falha no login.');
-        return;
-      }
 
-      setSession(data.token, data.user as SessionUser);
+      setSession(data.token, data.user);
       router.push('/');
-    } catch {
-      setError('Não foi possível conectar ao servidor.');
+    } catch (error) {
+      setError(error instanceof TypeError ? 'Não foi possível conectar ao servidor.' : error instanceof Error ? error.message : 'Falha no login.');
     } finally {
       setLoading(false);
     }
@@ -60,6 +59,7 @@ export default function LoginPage() {
       <section className="login-card auth-card">
         <div className="auth-mobile-brand"><CiaLogo size={42} /><strong>Cia do Crédito</strong></div>
         <div className="auth-form-heading"><span className="auth-section-label">SEU ESPAÇO DE GESTÃO</span><h1>Bom ter você<br />por aqui.</h1><p>Acesse sua conta para acompanhar<br className="auth-desktop-break" /> o inventário da empresa.</p></div>
+        {demo && <div className="notice notice-info" role="status"><strong>Demonstração local · sem banco de dados</strong><br />E-mail: admin@local.test<br />Senha: Demo123!<br />Dados fictícios, disponíveis apenas para consulta.</div>}
         <form onSubmit={submit}>
           <div className="form-field"><label htmlFor="email">E-mail corporativo</label><div className="auth-input"><Icon name="mail" /><input id="email" name="email" required value={email} onChange={e => setEmail(e.target.value)} type="email" autoComplete="username" placeholder="voce@empresa.com.br" /></div></div>
           <div className="form-field"><label htmlFor="password">Senha</label><div className="password-field auth-input"><Icon name="lock" /><input id="password" name="password" required value={password} onChange={e => setPassword(e.target.value)} type={showPassword ? 'text' : 'password'} autoComplete="current-password" placeholder="Sua senha de acesso" /><button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'} aria-pressed={showPassword}><Icon name={showPassword ? 'eye-off' : 'eye'} /></button></div></div>

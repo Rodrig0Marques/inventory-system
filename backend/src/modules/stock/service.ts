@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../../utils/audit.js';
 import { fail, poolScope, writablePool } from '../../utils/access.js';
+import { assertInstallable } from './classification.js';
 import { afterInstall, quantityForBatch } from './domain.js';
 
 export const componentSchema = z.object({
@@ -24,6 +25,7 @@ export async function attachComponents(tx: Prisma.TransactionClient, request: Fa
   for (const part of components) {
     const profile = await tx.itemProfile.findFirst({ where: { id: part.profileId, ...poolScope(request) } });
     if (!profile || !profile.active || profile.poolId !== poolId) fail(400, 'O perfil precisa estar ativo e pertencer ao mesmo Setor dos ativos.');
+    assertInstallable(profile.kind);
     const total = quantityForBatch(part.quantity, assets.length);
     if (part.origin === ComponentOrigin.FROM_STOCK && profile.availableQty < total) fail(409, `Estoque insuficiente para "${profile.name}": necessárias ${total} unidade(s), disponíveis ${profile.availableQty}.`);
     afterInstall(profile.availableQty, 0, total, part.origin);

@@ -1,3 +1,4 @@
+import { categoryPaths } from '../stock/classification.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { ImportKind, NonPatrimonialMovementType, PermissionCode, Prisma } from '@prisma/client';
@@ -152,11 +153,18 @@ function buildReferenceMap<T extends { id: string; name: string }>(items: T[]) {
 async function validateRows(rows: RawRow[], request: FastifyRequest): Promise<ResolvedRow[]> {
   const [pools, categories] = await Promise.all([
     prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, select: { id: true, name: true } }),
-    prisma.category.findMany({ select: { id: true, name: true, customFields: true } }),
+    prisma.category.findMany({ select: { id: true, name: true, parentId: true, customFields: true } }),
   ]);
 
   const poolMap = buildReferenceMap(pools);
   const categoryMap = buildReferenceMap(categories);
+  for (const category of categoryPaths(categories)) {
+    const key = normalizeReference(category.path);
+    if (category.parentId) {
+      const matches = categoryMap.get(key) ?? [];
+      if (!matches.some(c => c.id === category.id)) categoryMap.set(key, [...matches, category]);
+    }
+  }
   const duplicateKeys = new Set<string>();
   const resolvedRows: ResolvedRow[] = [];
 
@@ -187,7 +195,7 @@ async function validateRows(rows: RawRow[], request: FastifyRequest): Promise<Re
     if (normalized.categoryName) {
       const matches = categoryMap.get(normalizeReference(normalized.categoryName)) ?? [];
       if (matches.length === 0) errors.push(`Categoria "${normalized.categoryName}" não encontrada.`);
-      else if (matches.length > 1) errors.push(`Categoria "${normalized.categoryName}" é ambígua. Ajuste o cadastro antes de importar.`);
+      else if (matches.length > 1) errors.push(`Categoria "${normalized.categoryName}" é ambígua. Informe o caminho completo, separando os níveis por /.`);
       else {
         categoryId = matches[0].id;
         categoryResolvedName = matches[0].name;
@@ -342,10 +350,17 @@ function normalizeNonPatrimonialRow(row: RawRow): NonPatrimonialNormalizedRow {
 async function validateNonPatrimonialRows(rows: RawRow[], request: FastifyRequest, mode: ImportMode = 'CREATE'): Promise<NonPatrimonialResolvedRow[]> {
   const [pools, categories] = await Promise.all([
     prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, select: { id: true, name: true } }),
-    prisma.category.findMany({ select: { id: true, name: true } }),
+    prisma.category.findMany({ select: { id: true, name: true, parentId: true } }),
   ]);
   const poolMap = buildReferenceMap(pools);
   const categoryMap = buildReferenceMap(categories);
+  for (const category of categoryPaths(categories)) {
+    const key = normalizeReference(category.path);
+    if (category.parentId) {
+      const matches = categoryMap.get(key) ?? [];
+      if (!matches.some(c => c.id === category.id)) categoryMap.set(key, [...matches, category]);
+    }
+  }
   const normalizedRows = rows.map(normalizeNonPatrimonialRow);
   const requestedCodes = [...new Set(normalizedRows.map(row => row.internalCode).filter(Boolean))];
   const existingItems = requestedCodes.length
@@ -383,7 +398,7 @@ async function validateNonPatrimonialRows(rows: RawRow[], request: FastifyReques
     if (normalized.categoryName) {
       const matches = categoryMap.get(normalizeReference(normalized.categoryName)) ?? [];
       if (matches.length === 0) errors.push(`Categoria "${normalized.categoryName}" não encontrada.`);
-      else if (matches.length > 1) errors.push(`Categoria "${normalized.categoryName}" é ambígua.`);
+      else if (matches.length > 1) errors.push(`Categoria "${normalized.categoryName}" é ambígua. Informe o caminho completo, separando os níveis por /.`);
       else { categoryId = matches[0].id; categoryResolvedName = matches[0].name; }
     }
 
@@ -496,9 +511,9 @@ export async function importRoutes(app: FastifyInstance) {
   app.get('/template', async (request, reply) => {
     const [pools, categories] = await Promise.all([
       prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, orderBy: { name: 'asc' }, select: { name: true } }),
-      prisma.category.findMany({ orderBy: { name: 'asc' }, select: { name: true } }),
+      prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, parentId: true } }),
     ]);
-    const file = createTemplate(pools, categories);
+    const file = createTemplate(pools, categoryPaths(categories).map(c => ({ name: c.path })));
     return reply
       .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       .header('Content-Disposition', 'attachment; filename="modelo_importacao_ativos.xlsx"')
@@ -509,9 +524,9 @@ export async function importRoutes(app: FastifyInstance) {
   app.get('/non-patrimonial/template', { preHandler: app.requirePermission(PermissionCode.IMPORT_NON_PATRIMONIAL) }, async (request, reply) => {
     const [pools, categories] = await Promise.all([
       prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, orderBy: { name: 'asc' }, select: { name: true } }),
-      prisma.category.findMany({ orderBy: { name: 'asc' }, select: { name: true } }),
+      prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, parentId: true } }),
     ]);
-    const file = createNonPatrimonialTemplate(pools, categories);
+    const file = createNonPatrimonialTemplate(pools, categoryPaths(categories).map(c => ({ name: c.path })));
     return reply
       .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       .header('Content-Disposition', 'attachment; filename="modelo_importacao_itens_nao_patrimoniados.xlsx"')

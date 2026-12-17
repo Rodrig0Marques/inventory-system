@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { Icon } from '../../components/Icon';
 import { Dialog } from '../../components/Dialog';
 import { downloadCsv } from '../../lib/csv';
+import { categoryPath } from '../../lib/inventory';
 import { api } from '../../lib/api';
 import { getSessionUser, hasPermission } from '../../lib/session';
 import { AdvancedAssetFields, type AssetCategory, type CustomValue } from '../../components/AdvancedAssetFields';
@@ -146,7 +147,7 @@ function AssetsContent() {
     const target = query ? `/assets?${query}` : '/assets';
     if (query === queryString) return loadAssets(next, nextPage).catch(e => setError(e.message));
     // Next preserves its own internal state and updates useSearchParams here.
-    window.history.pushState({ inventoryCanGoBack: true }, '', target);
+    window.history.pushState(null, '', target);
   }
 
   useEffect(() => {
@@ -281,7 +282,7 @@ function AssetsContent() {
   const activeFilters = [
     { key: 'search', label: appliedFilters.search ? `Busca: ${appliedFilters.search}` : '' },
     { key: 'poolId', label: appliedFilters.poolId ? `Setor: ${pools.find(p => p.id === appliedFilters.poolId)?.name || 'Selecionado'}` : '' },
-    { key: 'categoryId', label: appliedFilters.categoryId ? `Categoria: ${categories.find(c => c.id === appliedFilters.categoryId)?.name || 'Selecionada'}` : '' },
+    { key: 'categoryId', label: appliedFilters.categoryId ? `Categoria: ${categoryPath(categories, appliedFilters.categoryId) || 'Selecionada'}` : '' },
     { key: 'status', label: appliedFilters.status ? statusLabel(appliedFilters.status) : '' },
     { key: 'archived', label: appliedFilters.archived === 'true' ? 'Arquivados' : appliedFilters.archived === 'all' ? 'Incluindo arquivados' : '' },
     { key: 'includeDescendants', label: appliedFilters.includeDescendants === 'false' ? 'Sem subcategorias' : '' },
@@ -298,7 +299,7 @@ function AssetsContent() {
       <form className="asset-filter-grid" onSubmit={applyFilters}>
         <label className="form-field"><span>Buscar</span><input value={filters.search} onChange={e => setFilters({ ...filters, search: e.target.value })} placeholder="Patrimônio, nome, fabricante, modelo..." /></label>
         <label className="form-field"><span>Setor</span><select value={filters.poolId} onChange={e => setFilters({ ...filters, poolId: e.target.value })}><option value="">Todos os meus Setores</option>{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
-        <label className="form-field"><span>Categoria</span><select value={filters.categoryId} onChange={e => setFilters({ ...filters, categoryId: e.target.value })}><option value="">Todas as categorias</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+        <label className="form-field"><span>Categoria</span><select value={filters.categoryId} onChange={e => setFilters({ ...filters, categoryId: e.target.value })}><option value="">Todas as categorias</option>{categories.map(category => <option key={category.id} value={category.id}>{categoryPath(categories, category.id)}</option>)}</select></label>
         <label className="form-field"><span>Status</span><select value={filters.status} onChange={e => setFilters({ ...filters, status: e.target.value })}><option value="">Todos</option>{statusOptions.map(status => <option key={status.value} value={status.value}>{status.label}</option>)}</select></label>
         <label className="form-field"><span>Situação do cadastro</span><select value={filters.archived} onChange={e => setFilters({ ...filters, archived: e.target.value })}><option value="false">Ativos no inventário</option><option value="true">Arquivados</option><option value="all">Todos</option></select></label><label className="toggle-row"><input type="checkbox" checked={filters.includeDescendants === "true"} onChange={e => setFilters({ ...filters, includeDescendants: String(e.target.checked) })} /><span>Incluir subcategorias</span></label><div className="asset-filter-actions"><button className="primary" disabled={loading}><Icon name="search" />{loading ? 'Consultando…' : 'Aplicar filtros'}</button><button type="button" className="secondary" onClick={clearFilters} disabled={loading}>Limpar</button></div>
       </form>
@@ -321,11 +322,11 @@ function AssetsContent() {
 
     {canCreate && !structureLoading && !hasStructure && <div className="notice notice-warning">Para cadastrar ativos, crie pelo menos um <Link href="/pools">Setor</Link> e uma <Link href="/structure">categoria</Link>.</div>}
     {canCreate && <section className="card section-card form-section" id="new-asset" hidden={!showCreate}>
-      <div className="section-heading"><div><h2>Novo ativo</h2><p>Ativos são patrimônios principais. Componentes e peças ficam em Estoque e componentes.</p></div><button type="button" className="secondary" onClick={() => { setShowCreate(false); window.scrollTo({ top: 0 }); }}>Fechar cadastro</button></div>
+      <div className="section-heading"><div><h2>Novo ativo</h2><p>Ativos são patrimônios principais. Cadastre e associe peças em Componentes; acompanhe os saldos em Estoque.</p></div><button type="button" className="secondary" onClick={() => { setShowCreate(false); window.scrollTo({ top: 0 }); }}>Fechar cadastro</button></div>
       <form onSubmit={create} className="form-grid asset-form">
         <div className="form-field"><label htmlFor="new-asset-poolId">Setor *</label><select id="new-asset-poolId" value={form.poolId} onChange={e => setForm({ ...form, poolId: e.target.value, folderId: '' })} required disabled={!pools.length}><option value="">Selecione</option>{pools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></div>
         <div className="form-field"><label htmlFor="new-asset-folderId">Pasta</label><select id="new-asset-folderId" value={form.folderId} onChange={e => setForm({ ...form, folderId: e.target.value })}><option value="">Sem pasta</option>{availableFolders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></div>
-        <div className="form-field"><label htmlFor="new-asset-categoryId">Categoria *</label><select id="new-asset-categoryId" value={form.categoryId} onChange={e => { setForm({ ...form, categoryId: e.target.value }); setCustomValues({}); setAssetTypeId(''); }} required disabled={!categories.length}><option value="">Selecione</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
+        <div className="form-field"><label htmlFor="new-asset-categoryId">Categoria *</label><select id="new-asset-categoryId" value={form.categoryId} onChange={e => { setForm({ ...form, categoryId: e.target.value }); setCustomValues({}); setAssetTypeId(''); }} required disabled={!categories.length}><option value="">Selecione</option>{categories.map(category => <option key={category.id} value={category.id}>{categoryPath(categories, category.id)}</option>)}</select></div>
         <div className="form-field"><label htmlFor="new-asset-patrimonyNumber">Patrimônio *</label><input id="new-asset-patrimonyNumber" value={form.patrimonyNumber} onChange={e => setForm({ ...form, patrimonyNumber: e.target.value })} required /></div>
         <div className="form-field"><label htmlFor="new-asset-name">Nome *</label><input id="new-asset-name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} required /></div>
         <div className="form-field"><label htmlFor="new-asset-manufacturer">Fabricante</label><input id="new-asset-manufacturer" value={form.manufacturer} onChange={e => setForm({ ...form, manufacturer: e.target.value })} /></div>

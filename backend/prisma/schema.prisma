@@ -111,13 +111,15 @@ model Folder {
   parent      Folder?  @relation("FolderTree", fields: [parentId], references: [id], onDelete: SetNull)
   children    Folder[] @relation("FolderTree")
   assets      Asset[]
+  profiles    ItemProfile[]
 
   @@unique([poolId, parentId, name])
 }
 
 model Category {
   id          String        @id @default(cuid())
-  name        String        @unique
+  name        String
+  itemKind    ItemKind?
   description String?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
@@ -129,6 +131,8 @@ model Category {
   assetTypes  AssetType[]
   customFields CustomField[]
   assets      Asset[]
+
+  @@unique([parentId, name])
 }
 
 model AssetType {
@@ -277,11 +281,19 @@ enum StockMovementType {
   TRANSFER_IN
 }
 
-// A reusable technical profile, not a physical unit. It is scoped to a pool.
+enum ItemKind {
+  STOCK_ITEM
+  COMPONENT
+  UNCLASSIFIED
+}
+
+// A reusable item definition with its own quantity ledger, scoped to a pool and domain.
 model ItemProfile {
   id String @id @default(cuid())
   poolId String
   categoryId String
+  kind ItemKind @default(UNCLASSIFIED)
+  folderId String?
   name String
   description String?
   manufacturer String?
@@ -293,9 +305,10 @@ model ItemProfile {
   updatedAt DateTime @updatedAt
   pool Pool @relation(fields: [poolId], references: [id], onDelete: Restrict)
   category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  folder Folder? @relation(fields: [folderId], references: [id], onDelete: Restrict)
   components AssetComponent[]
   movements StockMovement[]
-  @@unique([poolId, name])
+  @@unique([poolId, kind, name])
   @@index([categoryId, poolId])
 }
 

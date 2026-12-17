@@ -54,11 +54,11 @@ export async function poolRoutes(app: FastifyInstance) {
         _count: { select: { assets: { where: { archivedAt: null } }, folders: true, nonPatrimonialItems: { where: { active: true } } } },
         profiles: {
           where: { active: true },
-          select: { availableQty: true, components: { where: { removedAt: null }, select: { quantity: true } } },
+          select: { kind: true, availableQty: true, components: { where: { removedAt: null }, select: { quantity: true } } },
         },
       },
     });
-    return pools.map(({ profiles, ...pool }) => ({ ...pool, stock: stockSummary(profiles) }));
+    return pools.map(({ profiles, ...pool }) => ({ ...pool, stock: stockSummary(profiles.filter(p => p.kind === 'STOCK_ITEM')), components: stockSummary(profiles.filter(p => p.kind === 'COMPONENT')), unclassified: stockSummary(profiles.filter(p => p.kind === 'UNCLASSIFIED')) }));
   });
 
   app.get('/:id', async request => {
@@ -69,18 +69,19 @@ export async function poolRoutes(app: FastifyInstance) {
         _count: { select: { assets: { where: { archivedAt: null } }, folders: true, nonPatrimonialItems: { where: { active: true } } } },
         profiles: {
           where: { active: true },
-          select: { availableQty: true, components: { where: { removedAt: null }, select: { quantity: true } } },
+          select: { kind: true, availableQty: true, components: { where: { removedAt: null }, select: { quantity: true } } },
         },
       },
     });
     if (!pool) fail(404, 'Setor não encontrado ou sem acesso.');
-    const [assetCategoryGroups, nonPatrimonialCategoryGroups] = await Promise.all([
+    const [assetCategoryGroups, nonPatrimonialCategoryGroups, profileCategoryGroups] = await Promise.all([
       prisma.asset.groupBy({ by: ['categoryId'], where: { poolId: id, archivedAt: null }, _count: { _all: true } }),
       prisma.nonPatrimonialItem.groupBy({ by: ['categoryId'], where: { poolId: id, active: true }, _count: { _all: true } }),
+      prisma.itemProfile.groupBy({ by: ['categoryId'], where: { poolId: id, active: true }, _count: { _all: true } }),
     ]);
-    const categoryIds = new Set([...assetCategoryGroups, ...nonPatrimonialCategoryGroups].map(item => item.categoryId));
+    const categoryIds = new Set([...assetCategoryGroups, ...nonPatrimonialCategoryGroups, ...profileCategoryGroups].map(item => item.categoryId));
     const { profiles, ...data } = pool;
-    return { ...data, stock: stockSummary(profiles), categoryCount: categoryIds.size };
+    return { ...data, stock: stockSummary(profiles.filter(p => p.kind === 'STOCK_ITEM')), components: stockSummary(profiles.filter(p => p.kind === 'COMPONENT')), unclassified: stockSummary(profiles.filter(p => p.kind === 'UNCLASSIFIED')), categoryCount: categoryIds.size };
   });
 
   app.post('/', createPermission, async (request, reply) => {

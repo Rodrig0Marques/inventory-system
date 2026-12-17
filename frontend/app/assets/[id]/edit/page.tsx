@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { BackButton } from '../../../../components/BackButton';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../../../lib/api';
@@ -184,7 +185,7 @@ export default function EditAssetPage() {
   if (loading) return <div className="empty-state">Carregando ativo...</div>;
 
   return <>
-    <Link className="table-action asset-detail-back" href={`/assets/${id}`}>Voltar aos detalhes</Link>
+    <BackButton />
 
     <div className="page-head">
       <div className="page-head-content">

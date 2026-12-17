@@ -1,4 +1,18 @@
-# Regras de estoque e escolhas da v7
+# Regras de estoque e componentes
+
+## Separacao dos modulos (17/12/2026)
+
+O tipo persistido em ItemProfile define o modulo e seus saldos:
+
+- `STOCK_ITEM`: itens completos estocaveis, como fones, teclados, mouses, monitores e computadores montados. Cadastro, entradas, baixas, transferencias e historico ficam em Estoque.
+- `COMPONENT`: pecas eletronicas de maquina, como memoria RAM, CPU, placa-mae e SSD interno. Cadastro tecnico, saldos, movimentacoes e instalacoes ficam em Componentes.
+- `UNCLASSIFIED`: legado sem evidencia suficiente para classificacao automatica. Nao pode receber entradas, baixas, transferencias disponiveis ou novas instalacoes ate a revisao em Categorias e pastas.
+
+Somente `COMPONENT` pode ser associado a ativos, tanto em FROM_STOCK quanto em REGISTER_INSTALLED. A validacao e compartilhada com o cadastro em lote de ativos. Transferencias preservam o tipo; o destino e identificado por setor + tipo + nome e precisa ter categoria/especificacoes compativeis. A pasta nao e copiada entre setores. O mesmo nome pode existir em modulos diferentes sem misturar unidades.
+
+Ambos os modulos criam cadastros com saldo zero pela interface. A API tambem aceita saldo inicial com movimento de entrada auditado. Editar metadados nao permite alterar saldo, setor ou tipo. Movimentos existentes permanecem ligados ao mesmo ID.
+
+A atualizacao SQL em `backend/prisma/updates/20261217_item_domains.sql` classifica como componente somente registros com historico de AssetComponent, incluindo instalacoes ja removidas. Os demais exigem decisao do responsavel. Nao ha heuristica por nome. Consulte a ordem de atualizacao no README.
 
 ## Base funcional
 
@@ -6,11 +20,12 @@ Implementação baseada em `sistema estoque(1).txt`, fornecido pelo usuário: pe
 
 ## Perfis e unidades são diferentes
 
-ItemProfile é o modelo técnico reutilizável. Asset é o equipamento patrimonial. AssetComponent registra a quantidade daquele perfil instalada em um equipamento. O cadastro de um perfil com saldo zero não aumenta o total de unidades.
+ItemProfile é o cadastro reutilizável de um item completo ou componente, com tipo explícito. Asset é o equipamento patrimonial. AssetComponent registra apenas componentes instalados em um equipamento. O cadastro com saldo zero não aumenta o total de unidades. Criar um computador montado em Estoque não cria automaticamente um patrimônio nem consome componentes de uma montagem.
 
 ```text
-Total de unidades do perfil = disponíveis + instaladas
-Total da categoria = soma dos perfis da categoria e de suas descendentes
+Total de componentes = disponíveis + instalados
+Saldo de itens completos = disponíveis
+Total da categoria = soma dos cadastros do modulo na categoria e descendentes
 ```
 
 A soma da categoria não soma de novo os contadores de pais e filhos. Contadores gerais são calculados a partir dos perfis, uma vez por unidade. Equipamentos patrimoniais e unidades de componentes são mostrados separadamente.
@@ -45,9 +60,11 @@ Arquivar, inativar ou baixar um equipamento com componentes instalados exige res
 
 ## Categorias hierárquicas
 
-Em **Estrutura**, ADMIN pode selecionar uma categoria-pai ao criar uma categoria. O catálogo permite navegar clicando nos níveis e mostra os contadores agregados de suas descendentes.
+Em **Categorias e pastas**, usuarios com as permissoes de categorias podem definir hierarquias como `Memoria RAM / DDR4 / 4 GB` e `Memoria RAM / DDR3 / 4 GB`. O catalogo permite navegar pelos niveis e agrega os cadastros das descendentes sem duplicar contadores.
 
-Foi mantida a unicidade global do nome de Category existente na v6. Portanto, use folhas como `8gb 2666Ghz` e `16gb 2666Ghz`, em vez de cadastrar duas categorias com o mesmo nome `2666Ghz`. Isso também mantém a identificação por nome na importação v6 sem ambiguidades.
+Nomes de categorias precisam ser unicos apenas no mesmo nivel/pai. Importacoes aceitam nomes simples quando nao ambiguos e caminhos completos com ` / ` para distinguir folhas repetidas. Os modelos XLSX exportam os caminhos completos.
+
+A aplicacao da categoria pode ser geral ou exclusiva de um modulo. Filhos herdam essa aplicacao; um filho nao pode contradizer seu ancestral. Mover ou restringir uma categoria revalida todos os cadastros de sua subarvore, incluindo arquivados. Pastas sao organizacionais e pertencem a um setor; itens de estoque e componentes podem ser vinculados a elas. Pastas ocupadas nao podem ser excluidas.
 
 Nomes/definições de categorias são compartilhados. Perfis, quantidades e equipamentos são restritos aos Pools autorizados.
 

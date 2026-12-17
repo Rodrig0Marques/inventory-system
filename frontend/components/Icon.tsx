@@ -1,9 +1,11 @@
 import type { CSSProperties } from 'react';
 
-export type IconName = 'box' | 'arrow' | 'arrow-left' | 'plus' | 'upload' | 'wallet' | 'check' | 'layers' | 'search' | 'chart' | 'shield' | 'refresh' | 'panel' | 'grid' | 'logout' | 'mail' | 'lock' | 'eye' | 'eye-off' | 'close' | 'chevron-down' | 'download' | 'list' | 'filter' | 'bookmark' | 'folder' | 'users' | 'clipboard' | 'history' | 'command' | 'alert' | 'calendar';
+export type IconName = 'box' | 'arrow' | 'arrow-left' | 'plus' | 'upload' | 'wallet' | 'check' | 'layers' | 'chip' | 'search' | 'chart' | 'shield' | 'refresh' | 'panel' | 'grid' | 'logout' | 'mail' | 'lock' | 'eye' | 'eye-off' | 'close' | 'chevron-down' | 'download' | 'list' | 'filter' | 'bookmark' | 'folder' | 'hierarchy' | 'users' | 'clipboard' | 'history' | 'command' | 'alert' | 'calendar';
 
 export function Icon({ name, style }: { name: IconName; style?: CSSProperties }) {
   const paths: Record<IconName, React.ReactNode> = {
+    chip: <><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 6V3m6 3V3M9 21v-3m6 3v-3M6 9H3m3 6H3m18-6h-3m3 6h-3" /><rect x="10" y="10" width="4" height="4" rx=".5" /></>,
+    hierarchy: <><rect x="9" y="2" width="6" height="5" rx="1" /><rect x="2" y="17" width="6" height="5" rx="1" /><rect x="16" y="17" width="6" height="5" rx="1" /><path d="M12 7v5M5 17v-5h14v5" /></>,
     close: <path d="m6 6 12 12M6 18 18 6" />,
     'chevron-down': <path d="m6 9 6 6 6-6" />,
     download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></>,

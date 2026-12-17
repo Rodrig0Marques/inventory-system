@@ -1,0 +1,105 @@
+import { DEMO_TOKEN, isLocalDemoEnabled } from './demo-mode';
+import { getToken, type SessionUser } from './session';
+
+const user: SessionUser = {
+  id: 'demo-admin', name: 'Administrador Local', email: 'admin@local.test',
+  role: 'ADMIN', active: true, poolIds: ['demo-ti', 'demo-administrativo'],
+};
+const pools = [
+  { id: 'demo-ti', name: 'Tecnologia', description: 'Setor de demonstração', active: true, _count: { assets: 0, folders: 2 } },
+  { id: 'demo-administrativo', name: 'Administrativo', description: 'Setor de demonstração', active: true, _count: { assets: 0, folders: 1 } },
+];
+const categories = [
+  { id: 'demo-memoria', name: 'Memória RAM', parentId: null, itemKind: 'COMPONENT', effectiveKind: 'COMPONENT' },
+  { id: 'demo-ddr4', name: 'DDR4', parentId: 'demo-memoria', effectiveKind: 'COMPONENT' },
+  { id: 'demo-ddr4-4gb', name: '4 GB', parentId: 'demo-ddr4', effectiveKind: 'COMPONENT' },
+  { id: 'demo-ddr3', name: 'DDR3', parentId: 'demo-memoria', effectiveKind: 'COMPONENT' },
+  { id: 'demo-ddr3-4gb', name: '4 GB', parentId: 'demo-ddr3', effectiveKind: 'COMPONENT' },
+  { id: 'demo-cpu', name: 'Processadores', parentId: null, itemKind: 'COMPONENT', effectiveKind: 'COMPONENT' },
+  { id: 'demo-mainboard', name: 'Placas-mãe', parentId: null, itemKind: 'COMPONENT', effectiveKind: 'COMPONENT' },
+  { id: 'demo-ssd', name: 'SSD', parentId: null, itemKind: 'COMPONENT', effectiveKind: 'COMPONENT' },
+  { id: 'demo-perifericos', name: 'Periféricos', parentId: null, itemKind: 'STOCK_ITEM', effectiveKind: 'STOCK_ITEM' },
+  { id: 'demo-fone', name: 'Fones de ouvido', parentId: 'demo-perifericos', effectiveKind: 'STOCK_ITEM' },
+  { id: 'demo-teclado', name: 'Teclados e mouses', parentId: 'demo-perifericos', effectiveKind: 'STOCK_ITEM' },
+  { id: 'demo-monitor', name: 'Monitores', parentId: null, itemKind: 'STOCK_ITEM', effectiveKind: 'STOCK_ITEM' },
+  { id: 'demo-pc', name: 'Computadores montados', parentId: null, itemKind: 'STOCK_ITEM', effectiveKind: 'STOCK_ITEM' },
+  { id: 'demo-geral', name: 'A revisar', parentId: null, effectiveKind: null },
+].map(c => ({ itemKind: null, description: '', assetTotal: 0, _count: { assets: 0, nonPatrimonialItems: 0 }, ...c }));
+const folders = [
+  { id: 'demo-sala', name: 'Sala de TI', poolId: 'demo-ti', parentId: null, pool: pools[0], _count: { assets: 0, children: 1 } },
+  { id: 'demo-bancada', name: 'Bancada de manutenção', poolId: 'demo-ti', parentId: 'demo-sala', pool: pools[0], _count: { assets: 0, children: 0 } },
+  { id: 'demo-reuniao', name: 'Sala de reunião', poolId: 'demo-administrativo', parentId: null, pool: pools[1], _count: { assets: 0, children: 0 } },
+];
+const profiles = [
+  { id: 'demo-ram4', name: 'Memória DDR4 4 GB', categoryId: 'demo-ddr4-4gb', kind: 'COMPONENT', specifications: '4 GB · DDR4 · 2666 MHz', available: 20 },
+  { id: 'demo-ram3', name: 'Memória DDR3 4 GB', categoryId: 'demo-ddr3-4gb', kind: 'COMPONENT', specifications: '4 GB · DDR3 · 1600 MHz', available: 12 },
+  { id: 'demo-cpu-i5', name: 'Processador Core i5', categoryId: 'demo-cpu', kind: 'COMPONENT', specifications: 'LGA 1200', available: 5 },
+  { id: 'demo-board', name: 'Placa-mãe H510', categoryId: 'demo-mainboard', kind: 'COMPONENT', specifications: 'LGA 1200 · DDR4', available: 3 },
+  { id: 'demo-480gb', name: 'SSD SATA 480 GB', categoryId: 'demo-ssd', kind: 'COMPONENT', specifications: '480 GB · SATA III', available: 15 },
+  { id: 'demo-headset', name: 'Fone de ouvido USB', categoryId: 'demo-fone', kind: 'STOCK_ITEM', specifications: 'USB · Com microfone', available: 18 },
+  { id: 'demo-keyboard', name: 'Teclado USB ABNT2', categoryId: 'demo-teclado', kind: 'STOCK_ITEM', specifications: 'USB · ABNT2', available: 25 },
+  { id: 'demo-mouse', name: 'Mouse óptico USB', categoryId: 'demo-teclado', kind: 'STOCK_ITEM', specifications: 'USB · 1200 DPI', available: 30 },
+  { id: 'demo-display', name: 'Monitor 24 polegadas', categoryId: 'demo-monitor', kind: 'STOCK_ITEM', specifications: 'Full HD · HDMI', available: 8 },
+  { id: 'demo-desktop', name: 'Computador montado i5', categoryId: 'demo-pc', kind: 'STOCK_ITEM', specifications: 'Core i5 · 8 GB · SSD 480 GB', available: 4 },
+  { id: 'demo-legacy', name: 'Cadastro antigo de exemplo', categoryId: 'demo-geral', kind: 'UNCLASSIFIED', specifications: 'Aguardando revisão do responsável', available: 2 },
+].map(p => ({ poolId: pools[0].id, pool: pools[0], folderId: 'demo-bancada', manufacturer: '', model: '', active: true, installed: 0, _count: { components: 0 }, total: p.available, ...p }));
+
+function poolSummary(pool: typeof pools[number]) {
+  const items = profiles.filter(profile => profile.poolId === pool.id);
+  const summary = (kind: string) => { const total = items.filter(p => p.kind === kind).reduce((sum, p) => sum + p.total, 0); return { total, available: total, installed: 0 }; };
+  return { ...pool, categoryCount: new Set(items.map(profile => profile.categoryId)).size, stock: summary('STOCK_ITEM'), components: summary('COMPONENT'), unclassified: summary('UNCLASSIFIED') };
+}
+
+export async function demoApi<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (!isLocalDemoEnabled()) throw new Error('Demonstração local desabilitada.');
+  const url = new URL(path, 'http://localhost');
+  const method = (options.method || 'GET').toUpperCase();
+  if (url.pathname === '/auth/login' && method === 'POST') {
+    const credentials = JSON.parse(String(options.body || '{}')) as { email?: string; password?: string };
+    if (credentials.email?.trim().toLowerCase() !== user.email || credentials.password !== 'Demo123!') {
+      throw new Error('E-mail ou senha de demonstração incorretos.');
+    }
+    return { token: DEMO_TOKEN, user } as T;
+  }
+  if (getToken() !== DEMO_TOKEN) throw new Error('Entre com a conta de demonstração local.');
+  if (method !== 'GET') throw new Error('Esta demonstração permite apenas consulta. Nenhuma alteração foi salva.');
+
+  const poolId = url.searchParams.get('poolId');
+  const active = url.searchParams.get('active') || 'true';
+  const kind = url.searchParams.get('kind') || 'STOCK_ITEM';
+  const folderId = url.searchParams.get('folderId');
+  const scopedProfiles = profiles.filter(profile => profile.kind === kind && (!poolId || profile.poolId === poolId) && (!folderId || profile.folderId === folderId || folderId === 'demo-sala') && active !== 'false');
+  const totals = { total: scopedProfiles.reduce((sum, p) => sum + p.total, 0), available: scopedProfiles.reduce((sum, p) => sum + p.available, 0), installed: 0 };
+  const stockCategories = categories.filter(c => !c.effectiveKind || c.effectiveKind === kind).map(category => {
+    const ids = new Set([category.id]);
+    let size = 0;
+    while (size !== ids.size) {
+      size = ids.size;
+      for (const child of categories) if (child.parentId && ids.has(child.parentId)) ids.add(child.id);
+    }
+    const items = scopedProfiles.filter(profile => ids.has(profile.categoryId));
+    const total = items.reduce((sum, p) => sum + p.total, 0);
+    return { ...category, total, available: total, installed: 0, profileCount: items.length };
+  });
+  let result: unknown;
+  switch (url.pathname) {
+    case '/auth/me': result = user; break;
+    case '/pools': result = pools.map(poolSummary); break;
+    case '/folders': result = folders.filter(folder => !poolId || folder.poolId === poolId).map(folder => ({ ...folder, _count: { ...folder._count, profiles: profiles.filter(p => p.folderId === folder.id).length } })); break;
+    case '/categories': result = categories; break;
+    case '/stock/catalog': result = { categories: stockCategories, profiles: scopedProfiles, totals }; break;
+    case '/stock/movements': result = { items: [], total: 0 }; break;
+    case '/assets/summary': result = { total: 0, totalValue: 0, byStatus: [], countsAreGlobal: true }; break;
+    case '/assets':
+    case '/audit': result = { items: [], total: 0 }; break;
+    case '/users': result = [{ ...user, permissions: [], poolAccess: pools.map(pool => ({ poolId: pool.id, pool })), createdAt: '2026-12-17T12:00:00.000Z', updatedAt: '2026-12-17T12:00:00.000Z' }]; break;
+    case '/non-patrimonial':
+    case '/imports': result = []; break;
+    default: {
+      const pool = pools.find(item => url.pathname === `/pools/${item.id}`);
+      if (!pool) throw new Error('Esta consulta não está disponível na demonstração local.');
+      result = poolSummary(pool);
+    }
+  }
+  return structuredClone(result) as T;
+}

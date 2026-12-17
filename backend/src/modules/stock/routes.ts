@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { PermissionCode, Prisma, StockMovementType } from '@prisma/client';
+import { ItemKind, PermissionCode, Prisma, StockMovementType } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../plugins/prisma.js';
 import { audit } from '../../utils/audit.js';
@@ -8,8 +8,10 @@ import { operation, serial } from '../../utils/transaction.js';
 import { attachComponents, componentsSchema } from './service.js';
 import { afterRemoval, stockTotals } from './domain.js';
 import { resolveTransferProfile } from './transfers.js';
+import { assertClassified, assertReclassification, effectiveKind, validateProfileLinks } from './classification.js';
 
 const profileSchema = z.object({
+  kind: z.enum(['STOCK_ITEM', 'COMPONENT']), folderId: z.string().min(1).nullable().optional(),
   poolId: z.string().min(1), categoryId: z.string().min(1), name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(4000).optional().nullable(),
   manufacturer: z.string().trim().max(200).optional().nullable(), model: z.string().trim().max(200).optional().nullable(),
@@ -29,25 +31,30 @@ export async function stockRoutes(app: FastifyInstance) {
   const write = { preHandler: app.requirePermission(PermissionCode.STOCK_MANAGE) };
 
   app.get('/catalog', async request => {
-    const q = z.object({ poolId: z.string().optional(), active: z.enum(['true', 'false', 'all']).default('true') }).parse(request.query);
+    const q = z.object({ kind: z.nativeEnum(ItemKind).default(ItemKind.STOCK_ITEM), folderId: z.string().optional(), poolId: z.string().optional(), active: z.enum(['true', 'false', 'all']).default('true') }).parse(request.query);
     const scope = poolScope(request, q.poolId);
-    const [profiles, categories] = await prisma.$transaction(async tx => Promise.all([
-      tx.itemProfile.findMany({ where: { ...scope, ...(q.active === 'all' ? {} : { active: q.active === 'true' }) }, include: {
-        pool: { select: { id: true, name: true } }, category: true,
+    const [profiles, categories, folders] = await prisma.$transaction(async tx => Promise.all([
+      tx.itemProfile.findMany({ where: { ...scope, kind: q.kind, ...(q.active === 'all' ? {} : { active: q.active === 'true' }) }, include: {
+        pool: { select: { id: true, name: true } }, category: true, folder: true,
+        _count: { select: { components: true } },
         components: { where: { removedAt: null, asset: scope }, select: { quantity: true } },
       }, orderBy: { name: 'asc' } }),
       tx.category.findMany({ orderBy: { name: 'asc' } }),
+      q.folderId ? tx.folder.findMany({ where: scope, select: { id: true, parentId: true } }) : [],
     ]), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const items = profiles.map(({ components, ...profile }) => ({ ...profile, ...stockTotals(profile.availableQty, components.reduce((n, c) => n + c.quantity, 0)) }));
-    const tree = categories.map(c => {
+    if (q.folderId && !folders.some(f => f.id === q.folderId)) fail(404, 'Pasta não encontrada ou sem acesso.');
+    const folderIds = q.folderId ? new Set(descendants(folders, q.folderId)) : null;
+    const filteredItems = folderIds ? items.filter(p => p.folderId && folderIds.has(p.folderId)) : items;
+    const tree = categories.filter(c => !effectiveKind(categories, c.id) || effectiveKind(categories, c.id) === q.kind).map(c => {
       const ids = new Set(descendants(categories, c.id));
-      const sub = items.filter(p => ids.has(p.categoryId));
+      const sub = filteredItems.filter(p => ids.has(p.categoryId));
       const available = sub.reduce((n, p) => n + p.available, 0);
       const installed = sub.reduce((n, p) => n + p.installed, 0);
-      return { ...c, ...stockTotals(available, installed), profileCount: sub.length };
+      return { ...c, effectiveKind: effectiveKind(categories, c.id), ...stockTotals(available, installed), profileCount: sub.length };
     });
-    return { profiles: items, categories: tree,
-      totals: stockTotals(items.reduce((n, p) => n + p.available, 0), items.reduce((n, p) => n + p.installed, 0)) };
+    return { profiles: filteredItems, categories: tree,
+      totals: stockTotals(filteredItems.reduce((n, p) => n + p.available, 0), filteredItems.reduce((n, p) => n + p.installed, 0)) };
   });
 
   app.post('/profiles', write, async (request, reply) => {
@@ -55,8 +62,8 @@ export async function stockRoutes(app: FastifyInstance) {
       initialAvailable: z.number().int().min(0).max(1000000).default(0), requestId,
     }).parse(request.body);
     const result = await operation(request, opId, 'CREATE_PROFILE', { data, initialAvailable }, async tx => { await writablePool(request, data.poolId, tx); }, async tx => {
-      if (!await tx.category.findUnique({ where: { id: data.categoryId } })) fail(400, 'Categoria não encontrada.');
-      const duplicate = await tx.itemProfile.findUnique({ where: { poolId_name: { poolId: data.poolId, name: data.name } } });
+      await validateProfileLinks(tx, data);
+      const duplicate = await tx.itemProfile.findUnique({ where: { poolId_kind_name: { poolId: data.poolId, kind: data.kind, name: data.name } } });
       if (duplicate) fail(409, duplicate.active ? 'Já existe um perfil com esse nome no Setor.' : 'Este nome pertence a um perfil arquivado. Consulte os arquivados e reative o perfil.');
       const profile = await tx.itemProfile.create({ data: { ...data, availableQty: initialAvailable } });
       if (initialAvailable) await tx.stockMovement.create({ data: {
@@ -72,13 +79,29 @@ export async function stockRoutes(app: FastifyInstance) {
   app.put('/profiles/:id', write, async request => {
     const { id } = idSchema.parse(request.params);
     // Pool cannot be changed directly: doing so would move all installed components silently.
-    const data = profileSchema.omit({ poolId: true }).partial().parse(request.body);
+    const data = profileSchema.omit({ poolId: true, kind: true }).partial().strict().parse(request.body);
     return serial(async tx => {
       const before = await accessibleProfile(request, id, tx);
       await writablePool(request, before.poolId, tx);
-      if (data.categoryId && !await tx.category.findUnique({ where: { id: data.categoryId } })) fail(400, 'Categoria não encontrada.');
+      await validateProfileLinks(tx, { ...before, ...data });
       const after = await tx.itemProfile.update({ where: { id }, data });
       await audit(request, 'UPDATE', 'ItemProfile', id, before, after, tx);
+      return after;
+    });
+  });
+
+  app.post('/profiles/:id/classify', write, async request => {
+    const { id } = idSchema.parse(request.params);
+    const data = z.object({ name: z.string().trim().min(1).max(200).optional(), kind: z.enum(['STOCK_ITEM', 'COMPONENT']), categoryId: z.string().min(1), folderId: z.string().min(1).nullable().optional() }).strict().parse(request.body);
+    return serial(async tx => {
+      const before = await accessibleProfile(request, id, tx);
+      await writablePool(request, before.poolId, tx);
+      const history = await tx.assetComponent.count({ where: { profileId: id } });
+      assertReclassification(before.kind, data.kind, history > 0);
+      await validateProfileLinks(tx, { ...before, ...data });
+      if (await tx.itemProfile.findFirst({ where: { poolId: before.poolId, kind: data.kind, name: data.name ?? before.name, NOT: { id } } })) fail(409, 'Já existe um cadastro com esse nome no módulo de destino. Renomeie o cadastro antes de classificar.');
+      const after = await tx.itemProfile.update({ where: { id }, data });
+      await audit(request, 'CLASSIFY', 'ItemProfile', id, before, after, tx);
       return after;
     });
   });
@@ -103,6 +126,7 @@ export async function stockRoutes(app: FastifyInstance) {
       const p = await accessibleProfile(request, id, tx); await writablePool(request, p.poolId, tx);
     }, async tx => {
       const before = await accessibleProfile(request, id, tx);
+      assertClassified(before.kind);
       if (!before.active) fail(409, 'Perfil arquivado.');
       if (body.type === 'WITHDRAWAL' && before.availableQty < body.quantity) fail(409, 'Saldo disponível insuficiente.');
       const after = await tx.itemProfile.update({ where: { id }, data: { availableQty: { increment: body.type === 'RECEIPT' ? body.quantity : -body.quantity } } });
@@ -122,6 +146,7 @@ export async function stockRoutes(app: FastifyInstance) {
       await writablePool(request, body.toPoolId, tx);
     }, async tx => {
       const source = await accessibleProfile(request, id, tx);
+      assertClassified(source.kind);
       if (!source.active) fail(409, 'Reative o perfil antes de transferir.');
       if (source.poolId === body.toPoolId) fail(400, 'Selecione um Setor de destino diferente.');
       if (source.availableQty < body.quantity) fail(409, 'Saldo disponível insuficiente. Unidades instaladas não podem ser transferidas por esta operação.');
@@ -133,7 +158,7 @@ export async function stockRoutes(app: FastifyInstance) {
         { profileId: destination.id, userId: request.user.sub, operationId: body.requestId, type: 'TRANSFER_IN', quantity: body.quantity, availableAfter: to.availableQty, notes: body.notes },
       ] });
       await audit(request, 'TRANSFER_AVAILABLE', 'ItemProfile', source.id, { source, destination }, { fromPoolId: source.poolId, toPoolId: body.toPoolId, quantity: body.quantity, sourceAvailable: from.availableQty, destinationAvailable: to.availableQty, notes: body.notes }, tx);
-      return { message: 'Componentes disponíveis transferidos. O total global e as unidades instaladas foram preservados.', source: { id: from.id, available: from.availableQty }, destination: { id: to.id, available: to.availableQty } };
+      return { message: 'Unidades disponíveis transferidas. O total global e as unidades instaladas foram preservados.', source: { id: from.id, available: from.availableQty }, destination: { id: to.id, available: to.availableQty } };
     });
   });
 
@@ -189,8 +214,8 @@ export async function stockRoutes(app: FastifyInstance) {
   });
 
   app.get('/movements', async request => {
-    const q = z.object({ poolId: z.string().optional(), profileId: z.string().optional(), page: z.coerce.number().int().min(1).default(1) }).parse(request.query);
-    const where: Prisma.StockMovementWhereInput = { profileId: q.profileId, profile: poolScope(request, q.poolId) };
+    const q = z.object({ kind: z.nativeEnum(ItemKind).default(ItemKind.STOCK_ITEM), poolId: z.string().optional(), profileId: z.string().optional(), page: z.coerce.number().int().min(1).default(1) }).parse(request.query);
+    const where: Prisma.StockMovementWhereInput = { profileId: q.profileId, profile: { ...poolScope(request, q.poolId), kind: q.kind } };
     const [items, total] = await Promise.all([
       prisma.stockMovement.findMany({ where, include: { profile: { select: { name: true, pool: { select: { name: true } } } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * 50, take: 50 }),
       prisma.stockMovement.count({ where }),

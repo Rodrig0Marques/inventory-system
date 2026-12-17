@@ -1,0 +1,101 @@
+/* Each route and its sidebar entry share one palette, including nested pages. */
+[data-module='overview'] {
+  --module-light: #475569; --module-dark: #d5dde6;
+  --module-light-soft: #f1f5f9; --module-dark-soft: #303a44;
+  --module-light-border: #b8c4d2; --module-dark-border: #667583;
+}
+[data-module='assets'] {
+  --module-light: #1d4ed8; --module-dark: #93c5fd;
+  --module-light-soft: #eff6ff; --module-dark-soft: #203554;
+  --module-light-border: #abc7eb; --module-dark-border: #496b98;
+}
+[data-module='non-patrimonial'] {
+  --module-light: #5f6b18; --module-dark: #cedc7f;
+  --module-light-soft: #f7f9e9; --module-dark-soft: #343c22;
+  --module-light-border: #c3ce94; --module-dark-border: #6b7846;
+}
+[data-module='stock'] {
+  --module-light: #0f766e; --module-dark: #5eead4;
+  --module-light-soft: #edf9f6; --module-dark-soft: #152f2d;
+  --module-light-border: #a2cfc5; --module-dark-border: #39635b;
+}
+[data-module='components'] {
+  --module-light: #9a4037; --module-dark: #ffb4a6;
+  --module-light-soft: #fff3ef; --module-dark-soft: #452c29;
+  --module-light-border: #d9ada5; --module-dark-border: #896257;
+}
+[data-module='pools'] {
+  --module-light: #166534; --module-dark: #86efac;
+  --module-light-soft: #effbf2; --module-dark-soft: #193c2b;
+  --module-light-border: #a6cdb1; --module-dark-border: #467656;
+}
+[data-module='structure'] {
+  --module-light: #925010; --module-dark: #f5c56c;
+  --module-light-soft: #fff8eb; --module-dark-soft: #332c21;
+  --module-light-border: #ddc295; --module-dark-border: #75603d;
+}
+[data-module='imports'] {
+  --module-light: #0e6b88; --module-dark: #7dd3fc;
+  --module-light-soft: #edf9fc; --module-dark-soft: #193945;
+  --module-light-border: #a2cbd9; --module-dark-border: #437689;
+}
+[data-module='audit'] {
+  --module-light: #9a3412; --module-dark: #fdba74;
+  --module-light-soft: #fff4ed; --module-dark-soft: #462c22;
+  --module-light-border: #e0b59f; --module-dark-border: #916048;
+}
+[data-module='users'] {
+  --module-light: #9d3158; --module-dark: #f9a8c4;
+  --module-light-soft: #fff1f6; --module-dark-soft: #442637;
+  --module-light-border: #dba9bb; --module-dark-border: #8b536b;
+}
+[data-module] {
+  --module-color: var(--module-light);
+  --module-soft: var(--module-light-soft);
+  --module-border: var(--module-light-border);
+  --module-action: var(--module-light);
+  --module-action-hover: color-mix(in srgb, var(--module-action) 82%, #000);
+  --accent: var(--module-color);
+  --blue-soft: var(--module-soft);
+  --nav-color: var(--module-dark);
+  --nav-selected: var(--module-dark-soft);
+  --nav-selected-text: var(--module-dark);
+}
+html[data-theme='dark'] [data-module] {
+  --module-color: var(--module-dark);
+  --module-soft: var(--module-dark-soft);
+  --module-border: var(--module-dark-border);
+}
+.module-page button.primary, .module-page a.primary,
+html[data-theme='dark'] .module-page button.primary,
+html[data-theme='dark'] .module-page a.primary { background: var(--module-action); color: #fff; box-shadow: none; }
+.module-page button.primary:hover, .module-page a.primary:hover,
+html[data-theme='dark'] .module-page button.primary:hover,
+html[data-theme='dark'] .module-page a.primary:hover { background: var(--module-action-hover); }
+.module-page .page-head:not(.module-header), .module-page .home-heading { border-top: 3px solid var(--module-color); padding-top: 22px; }
+.module-page .eyebrow, .module-page .home-eyebrow,
+.module-page .section-kicker, .module-page .breadcrumb-current,
+html[data-theme='dark'] .module-page .eyebrow,
+html[data-theme='dark'] .module-page .home-eyebrow,
+html[data-theme='dark'] .module-page .section-kicker,
+html[data-theme='dark'] .module-page .breadcrumb-current { color: var(--module-color); }
+.module-page .card-icon, .module-page .pool-badge, .module-page .count-pill,
+html[data-theme='dark'] .module-page .card-icon,
+html[data-theme='dark'] .module-page .pool-badge,
+html[data-theme='dark'] .module-page .count-pill { color: var(--module-color); background: var(--module-soft); border-color: var(--module-border); }
+.module-page th, html[data-theme='dark'] .module-page th { background: var(--module-soft); }
+.module-page :focus-visible { outline-color: var(--module-color); }
+.module-page input:focus, .module-page select:focus, .module-page textarea:focus { border-color: var(--module-color); box-shadow: 0 0 0 3px var(--module-soft); }
+.module-page input[type='checkbox'], .module-page input[type='radio'] { accent-color: var(--module-action); }
+.module-page .text-link, html[data-theme='dark'] .module-page .text-link { color: var(--module-color); }
+.module-page .table-action:hover, .module-page .secondary-link:hover,
+html[data-theme='dark'] .module-page .table-action:hover,
+html[data-theme='dark'] .module-page .secondary-link:hover { color: var(--module-color); background: var(--module-soft); border-color: var(--module-border); }
+.module-page .segmented-control button[aria-pressed='true'] { color: var(--module-color); background: var(--module-soft); }
+.module-page .notice-info, html[data-theme='dark'] .module-page .notice-info { color: var(--text); background: var(--module-soft); border-color: var(--module-border); }
+.module-page[data-module='pools'] .kpi-icon,
+html[data-theme='dark'] .module-page[data-module='pools'] .kpi-icon { color: var(--module-color); background: var(--module-soft); }
+/* Operational status colors (errors, availability and charts) keep their meaning. */
+.module-page[data-module='overview'] .portfolio-card { background: linear-gradient(125deg, #334155, #18212e); border-color: #475569; }
+.module-page[data-module='overview'] .shortcut-icon { color: var(--module-color); background: var(--module-soft); }
+.module-page[data-module='overview'] .home-heading h1 span { color: var(--module-color); }

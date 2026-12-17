@@ -40,7 +40,7 @@ export function CommandMenu({ open, onClose, user }: { open: boolean; onClose: (
 
   const commands = useMemo(() => {
     const routes: Command[] = navigation.filter(item => !item.roles || (user && item.roles.includes(user.role)))
-      .map(item => ({ ...item, id: item.href, detail: item.group, group: 'Navegar para' }));
+      .map(item => ({ ...item, id: item.href, detail: item.description || item.group, group: 'Navegar para' }));
     if (hasPermission('ASSET_CREATE', user)) routes.push({ id: 'create', href: '/assets#new-asset', label: 'Cadastrar novo ativo', detail: 'Patrimônio', icon: 'plus', group: 'Ações rápidas' });
     const matches = routes.filter(item => normalizeSearch(`${item.label} ${item.detail}`).includes(normalizeSearch(search)));
     if (search.length >= 2) {
