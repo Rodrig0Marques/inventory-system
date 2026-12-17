@@ -18,6 +18,7 @@ if (process.env.RUN_INTEGRATION_TESTS !== '1' || !url.pathname.endsWith('_test')
 const tag = randomUUID().slice(0,8), password = 'IntegrationOnly!239';
 let app: Awaited<ReturnType<typeof buildApp>>;
 let ti: any, rh: any, root: any, c8: any, c2666: any, c3200: any, computer: any;
+let componentRoot: any, component8: any, component2666: any, component3200: any, stockRoot: any;
 let admin: any, manager: any, rhManager: any, viewer: any, isolated: any;
 let pc1: any, pc2: any, rhAsset: any, profile: any, other: any;
 let externalComponent = '', stockComponent = '';
@@ -46,7 +47,7 @@ async function makeUser(name: string, role: UserRole, pools: string[]) {
   return { ...user, token: app.jwt.sign({ sub: user.id, name: user.name, email: user.email, role: user.role, tokenVersion: user.tokenVersion }) };
 }
 async function makeProfile(name: string, available: number) {
-  return expect('POST','/stock/profiles',manager,{ kind:'COMPONENT', requestId: randomUUID(), poolId: ti.id, categoryId: c2666.id, name: `${name}-${tag}`, initialAvailable: available },201);
+  return expect('POST','/stock/profiles',manager,{ kind:'COMPONENT', requestId: randomUUID(), poolId: ti.id, categoryId: component2666.id, name: `${name}-${tag}`, initialAvailable: available },201);
 }
 async function catalogProfile(id: string) {
   const data = await expect('GET','/stock/catalog?kind=COMPONENT',manager,undefined,200); return data.profiles.find((p:any) => p.id === id);
@@ -62,6 +63,11 @@ before(async () => {
   c8 = await prisma.category.create({ data: { name: `Memoria 8gb-${tag}`, parentId: root.id } });
   c2666 = await prisma.category.create({ data: { name: `8gb 2666Ghz-${tag}`, parentId: c8.id } });
   c3200 = await prisma.category.create({ data: { name: `8gb 3200Ghz-${tag}`, parentId: c8.id } });
+  componentRoot = await prisma.category.create({ data: { name: `Memorias-${tag}`, itemKind: 'COMPONENT' } });
+  component8 = await prisma.category.create({ data: { name: '8 GB', parentId: componentRoot.id, itemKind: 'COMPONENT' } });
+  component2666 = await prisma.category.create({ data: { name: '2666 MHz', parentId: component8.id, itemKind: 'COMPONENT' } });
+  component3200 = await prisma.category.create({ data: { name: '3200 MHz', parentId: component8.id, itemKind: 'COMPONENT' } });
+  stockRoot = await prisma.category.create({ data: { name: `Produtos-${tag}`, itemKind: 'STOCK_ITEM' } });
   computer = await prisma.category.create({ data: { name: `Computadores-${tag}` } });
   admin = await makeUser('admin',UserRole.ADMIN,[]); manager = await makeUser('ti-manager',UserRole.MANAGER,[ti.id]);
   rhManager = await makeUser('rh-manager',UserRole.MANAGER,[rh.id]); viewer = await makeUser('rh-viewer',UserRole.VIEWER,[rh.id]); isolated = await makeUser('isolated',UserRole.VIEWER,[]);
@@ -104,15 +110,15 @@ test('manager cannot create or move assets or folders across unauthorized pools'
 });
 test('TXT baseline: 200 total 8gb components, 10 available', async () => {
   profile = await makeProfile('RAM 2666',2);
-  other = await expect('POST','/stock/profiles',manager,{ kind:'COMPONENT', requestId:randomUUID(),poolId:ti.id,categoryId:c3200.id,name:`RAM 3200-${tag}`,initialAvailable:8 },201);
+  other = await expect('POST','/stock/profiles',manager,{ kind:'COMPONENT', requestId:randomUUID(),poolId:ti.id,categoryId:component3200.id,name:`RAM 3200-${tag}`,initialAvailable:8 },201);
   await expect('POST','/stock/assign',manager,{ requestId:randomUUID(),poolId:ti.id,assetIds:[pc1.id],components:[{ profileId:profile.id,quantity:98,origin:'REGISTER_INSTALLED' },{ profileId:other.id,quantity:92,origin:'REGISTER_INSTALLED' }] },200);
   const data = await expect('GET','/stock/catalog?kind=COMPONENT',manager,undefined,200);
-  const category = data.categories.find((c:any) => c.id === c8.id); assert.equal(category.total,200); assert.equal(category.available,10);
+  const category = data.categories.find((c:any) => c.id === component8.id); assert.equal(category.total,200); assert.equal(category.available,10);
 });
 test('registering an already installed component changes 200/10 to 201/10', async () => {
   const r = await expect('POST','/stock/assign',manager,{ requestId:randomUUID(),poolId:ti.id,assetIds:[pc2.id],components:[{ profileId:profile.id,quantity:1,origin:'REGISTER_INSTALLED' }] },200);
   externalComponent = r.componentIds[0]; const p = await catalogProfile(profile.id); assert.equal(p.total,101); assert.equal(p.available,2);
-  const c = (await expect('GET','/stock/catalog?kind=COMPONENT',manager,undefined,200)).categories.find((x:any) => x.id === c8.id); assert.equal(c.total,201); assert.equal(c.available,10);
+  const c = (await expect('GET','/stock/catalog?kind=COMPONENT',manager,undefined,200)).categories.find((x:any) => x.id === component8.id); assert.equal(c.total,201); assert.equal(c.available,10);
 });
 test('installing a stock unit preserves total and decrements availability', async () => {
   const r = await expect('POST','/stock/assign',manager,{ requestId:randomUUID(),poolId:ti.id,assetIds:[pc2.id],components:[{ profileId:profile.id,quantity:1,origin:'FROM_STOCK' }] },200);
@@ -221,7 +227,7 @@ test('profile archive can be listed and reactivated without recycling its identi
   await expect('DELETE', `/stock/profiles/${p.id}`, manager, undefined, 200);
   assert.equal(await catalogProfile(p.id), undefined);
   const archived = await expect('GET', '/stock/catalog?kind=COMPONENT&active=false', manager, undefined, 200); assert.ok(archived.profiles.some((item: any) => item.id === p.id));
-  await expect('POST', '/stock/profiles', manager, { kind:'COMPONENT', requestId: randomUUID(), poolId: ti.id, categoryId: c2666.id, name: p.name }, 409);
+  await expect('POST', '/stock/profiles', manager, { kind:'COMPONENT', requestId: randomUUID(), poolId: ti.id, categoryId: component2666.id, name: p.name }, 409);
   await expect('POST', `/stock/profiles/${p.id}/reactivate`, manager, undefined, 200); assert.equal((await catalogProfile(p.id)).active, true);
 });
 
@@ -245,7 +251,7 @@ test('whole equipment transfer preserves installed/global totals and retries onc
 test('incompatible destination component profiles roll back the whole equipment transfer', async () => {
   const operator = await makeUser('transfer-conflict', UserRole.MANAGER, [ti.id, rh.id]);
   const p = await makeProfile('conflicting-spec', 2);
-  await expect('POST', '/stock/profiles', operator, { kind: 'COMPONENT', requestId: randomUUID(), poolId: rh.id, categoryId: c3200.id, name: p.name, specifications: 'Different specification' }, 201);
+  await expect('POST', '/stock/profiles', operator, { kind: 'COMPONENT', requestId: randomUUID(), poolId: rh.id, categoryId: component3200.id, name: p.name, specifications: 'Different specification' }, 201);
   const asset = await expect('POST', '/assets', operator, { poolId: ti.id, categoryId: computer.id, name: 'Blocked transfer', patrimonyNumber: `BLOCK-${tag}` }, 201);
   await expect('POST', '/stock/assign', operator, { requestId: randomUUID(), poolId: ti.id, assetIds: [asset.id], components: [{ profileId: p.id, quantity: 1, origin: 'FROM_STOCK' }] }, 200);
   await expect('POST', `/assets/${asset.id}/move`, operator, { requestId: randomUUID(), poolId: rh.id, transferComponents: true }, 409);
@@ -455,7 +461,7 @@ test('available-component transfers preserve global totals and installed units, 
 test('available transfers reject incompatible or archived profiles and insufficient stock atomically', async () => {
   const operator = await makeUser('available-conflicts', UserRole.MANAGER, [ti.id, rh.id]);
   const p = await makeProfile('available-conflicts', 3);
-  const destination = await expect('POST', '/stock/profiles', operator, { kind: 'COMPONENT', requestId: randomUUID(), poolId: rh.id, categoryId: c3200.id, name: p.name, initialAvailable: 0 }, 201);
+  const destination = await expect('POST', '/stock/profiles', operator, { kind: 'COMPONENT', requestId: randomUUID(), poolId: rh.id, categoryId: component3200.id, name: p.name, initialAvailable: 0 }, 201);
   const path = `/stock/profiles/${p.id}/transfer`, payload = { requestId: randomUUID(), toPoolId: rh.id, quantity: 2, notes: 'Conflicting specs' };
   await expect('POST', path, operator, payload, 409);
   assert.equal((await prisma.itemProfile.findUniqueOrThrow({ where: { id: p.id } })).availableQty, 3);
@@ -498,18 +504,18 @@ test('finished stock items and machine components have independent balances and 
 test('legacy classification preserves IDs, balances and historical ledger records', async () => {
   const legacy = await prisma.itemProfile.create({ data: { poolId: ti.id, categoryId: computer.id, name: `Legacy-${tag}`, availableQty: 9 } });
   await expect('POST', `/stock/profiles/${legacy.id}/stock`, manager, { requestId: randomUUID(), type: 'RECEIPT', quantity: 1, notes: 'Should require review' }, 409);
-  const classified = await expect('POST', `/stock/profiles/${legacy.id}/classify`, manager, { kind: 'STOCK_ITEM', categoryId: computer.id }, 200);
+  const classified = await expect('POST', `/stock/profiles/${legacy.id}/classify`, manager, { kind: 'STOCK_ITEM', categoryId: stockRoot.id }, 200);
   assert.equal(classified.id, legacy.id); assert.equal(classified.availableQty, 9);
-  await expect('POST', `/stock/profiles/${legacy.id}/classify`, manager, { kind: 'COMPONENT', categoryId: computer.id }, 409);
+  await expect('POST', `/stock/profiles/${legacy.id}/classify`, manager, { kind: 'COMPONENT', categoryId: component2666.id }, 409);
   const historical = await prisma.itemProfile.create({ data: { poolId: ti.id, categoryId: computer.id, name: `Legacy-install-${tag}`, availableQty: 2 } });
   await prisma.assetComponent.create({ data: { assetId: pc2.id, profileId: historical.id, origin: 'REGISTER_INSTALLED', quantity: 1, removedAt: new Date() } });
   await expect('POST', `/stock/profiles/${historical.id}/classify`, manager, { kind: 'STOCK_ITEM', categoryId: computer.id }, 409);
-  await expect('POST', `/stock/profiles/${historical.id}/classify`, manager, { kind: 'COMPONENT', categoryId: computer.id }, 200);
+  await expect('POST', `/stock/profiles/${historical.id}/classify`, manager, { kind: 'COMPONENT', categoryId: component2666.id }, 200);
   assert.equal(await prisma.assetComponent.count({ where: { profileId: historical.id } }), 1);
 });
 
 test('repeated specification names remain distinct and import by full category path', async () => {
-  const parent = await expect('POST', '/categories', admin, { name: `Memory-domain-${tag}`, itemKind: 'COMPONENT' }, 201);
+  const parent = await expect('POST', '/categories', admin, { name: `Memory-domain-${tag}` }, 201);
   const ddr4 = await expect('POST', '/categories', admin, { name: 'DDR4', parentId: parent.id }, 201);
   const ddr3 = await expect('POST', '/categories', admin, { name: 'DDR3', parentId: parent.id }, 201);
   const leaf4 = await expect('POST', '/categories', admin, { name: '4 GB', parentId: ddr4.id }, 201);
@@ -561,4 +567,61 @@ test('import reports show commit-time rejections and remain compatible with old 
   await prisma.userPool.delete({ where: { userId_poolId: { userId: revoked.id, poolId: ti.id } } });
   await expect('GET', `/imports/${privateJob.id}`, revoked, undefined, 404);
   await expect('GET', `/imports/${privateJob.id}/errors.csv`, revoked, undefined, 404);
+});
+
+
+test('assets and non-patrimonial items cannot reuse stock or component structures', async () => {
+  for (const categoryId of [stockRoot.id, component2666.id]) {
+    await expect('POST', '/assets', manager, { poolId: ti.id, categoryId, name: 'Wrong area', patrimonyNumber: 'WRONG-' + tag }, 409);
+    await expect('POST', '/non-patrimonial', manager, { poolId: ti.id, categoryId, name: 'Wrong area', quantity: 1 }, 409);
+  }
+  const folder = await expect('POST', '/folders', admin, { poolId: ti.id, itemKind: 'STOCK_ITEM', name: 'Stock-only-' + tag }, 201);
+  await expect('POST', '/assets', manager, { poolId: ti.id, categoryId: computer.id, folderId: folder.id, name: 'Wrong folder', patrimonyNumber: 'WRONG-FOLDER-' + tag }, 400);
+  assert.ok(!(await expect('GET', '/folders', manager, undefined, 200)).some((f: any) => f.id === folder.id));
+});
+
+test('structure SQL upgrade copies shared branches without changing balances or ledger identities', async () => {
+  const sql = await readFile(new URL('../prisma/updates/20261217_separate_structure.sql', import.meta.url), 'utf8');
+  const schema = 'structure_upgrade_' + tag;
+  const rollback = new Error('Rollback the isolated upgrade fixture');
+  try {
+    await prisma.$transaction(async tx => {
+      await tx.$executeRawUnsafe('CREATE SCHEMA "' + schema + '"');
+      await tx.$executeRawUnsafe('SET LOCAL search_path TO "' + schema + '"');
+      const setup = [
+        "CREATE TYPE \"ItemKind\" AS ENUM ('STOCK_ITEM', 'COMPONENT', 'UNCLASSIFIED')",
+        'CREATE TABLE "Category" (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, "parentId" TEXT REFERENCES "Category"(id), "itemKind" "ItemKind", "createdAt" TIMESTAMP NOT NULL DEFAULT now(), "updatedAt" TIMESTAMP NOT NULL DEFAULT now())',
+        'CREATE TABLE "Folder" (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, "poolId" TEXT NOT NULL, "parentId" TEXT REFERENCES "Folder"(id), "createdAt" TIMESTAMP NOT NULL DEFAULT now(), "updatedAt" TIMESTAMP NOT NULL DEFAULT now())',
+        'CREATE TABLE "ItemProfile" (id TEXT PRIMARY KEY, kind "ItemKind" NOT NULL, "categoryId" TEXT REFERENCES "Category"(id), "folderId" TEXT REFERENCES "Folder"(id), "availableQty" INTEGER NOT NULL)',
+        'CREATE TABLE "Asset" (id TEXT PRIMARY KEY, "categoryId" TEXT REFERENCES "Category"(id), "folderId" TEXT REFERENCES "Folder"(id))',
+        'CREATE TABLE "StockMovement" (id TEXT PRIMARY KEY, "profileId" TEXT REFERENCES "ItemProfile"(id), quantity INTEGER NOT NULL)',
+        'CREATE UNIQUE INDEX "Category_parentId_name_key" ON "Category"("parentId", name)',
+        'CREATE UNIQUE INDEX "Category_root_name_key" ON "Category"(name) WHERE "parentId" IS NULL',
+        'CREATE UNIQUE INDEX "Folder_poolId_parentId_name_key" ON "Folder"("poolId", "parentId", name)',
+        `INSERT INTO "Category" (id, name, "parentId", "itemKind") VALUES ('root','Shared',NULL,NULL), ('leaf','4 GB','root',NULL), ('empty','Empty component',NULL,'COMPONENT')`,
+        `INSERT INTO "Folder" (id, name, "poolId", "parentId") VALUES ('room','Reserve','ti',NULL), ('shelf','Shelf','ti','room')`,
+        `INSERT INTO "ItemProfile" VALUES ('stock','STOCK_ITEM','leaf','shelf',7), ('part','COMPONENT','leaf','shelf',3), ('pending','UNCLASSIFIED','leaf','shelf',2)`,
+        `INSERT INTO "Asset" VALUES ('pc','leaf','shelf')`,
+        `INSERT INTO "StockMovement" VALUES ('original-ledger','part',3)`,
+      ];
+      for (const statement of setup) await tx.$executeRawUnsafe(statement);
+      for (const statement of sql.replace(/^--.*$/gm, '').split(';').map(s => s.trim()).filter(s => s && !['BEGIN','COMMIT'].includes(s))) await tx.$executeRawUnsafe(statement);
+      const profiles = await tx.$queryRawUnsafe<any[]>('SELECT p.*, c."itemKind" AS "categoryKind", f."itemKind" AS "folderKind" FROM "ItemProfile" p JOIN "Category" c ON c.id=p."categoryId" JOIN "Folder" f ON f.id=p."folderId" ORDER BY p.id');
+      assert.equal(profiles.length, 3);
+      assert.deepEqual(profiles.map(p => [p.id,p.availableQty]), [['part',3],['pending',2],['stock',7]]);
+      for (const p of profiles.filter(p => p.id !== 'pending')) {
+        assert.equal(p.categoryKind, p.kind); assert.equal(p.folderKind, p.kind);
+        assert.notEqual(p.categoryId, 'leaf'); assert.notEqual(p.folderId, 'shelf');
+      }
+      assert.notEqual(profiles[0].categoryId, profiles[2].categoryId);
+      assert.notEqual(profiles[0].folderId, profiles[2].folderId);
+      const asset = await tx.$queryRawUnsafe<any[]>('SELECT * FROM "Asset"');
+      assert.deepEqual(asset, [{ id:'pc',categoryId:'leaf',folderId:'shelf' }]);
+      const ledger = await tx.$queryRawUnsafe<any[]>('SELECT * FROM "StockMovement"');
+      assert.deepEqual(ledger, [{ id:'original-ledger',profileId:'part',quantity:3 }]);
+      const empty = await tx.$queryRawUnsafe<any[]>(`SELECT * FROM "Category" WHERE name='Empty component' AND "itemKind"='COMPONENT'`);
+      assert.equal(empty.length,1);
+      throw rollback;
+    }, { timeout: 30000 });
+  } catch (error) { if (error !== rollback) throw error; }
 });

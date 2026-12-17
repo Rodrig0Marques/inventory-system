@@ -54,7 +54,7 @@ export async function ensureFolderPath(tx: Prisma.TransactionClient, poolId: str
   if (parts.length > 12 || parts.some(p => !p || p === '.' || p === '..' || p.length > 100)) fail(400, 'Caminho de pasta inválido. Use até 12 níveis separados por /.');
   let parentId: string | null = null;
   for (const name of parts) {
-    const folders: Folder[] = await tx.folder.findMany({ where: { poolId, parentId, name }, take: 2 });
+    const folders: Folder[] = await tx.folder.findMany({ where: { poolId, parentId, name, itemKind: null }, take: 2 });
     if (folders.length > 1) fail(409, `Pasta ambígua: ${name}. Corrija as pastas duplicadas.`);
     const folder: Folder = folders[0] ?? await tx.folder.create({ data: { poolId, parentId, name } });
     parentId = folder.id;

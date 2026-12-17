@@ -64,9 +64,15 @@ Em **Categorias e pastas**, usuarios com as permissoes de categorias podem defin
 
 Nomes de categorias precisam ser unicos apenas no mesmo nivel/pai. Importacoes aceitam nomes simples quando nao ambiguos e caminhos completos com ` / ` para distinguir folhas repetidas. Os modelos XLSX exportam os caminhos completos.
 
-A aplicacao da categoria pode ser geral ou exclusiva de um modulo. Filhos herdam essa aplicacao; um filho nao pode contradizer seu ancestral. Mover ou restringir uma categoria revalida todos os cadastros de sua subarvore, incluindo arquivados. Pastas sao organizacionais e pertencem a um setor; itens de estoque e componentes podem ser vinculados a elas. Pastas ocupadas nao podem ser excluidas.
+Categorias e pastas possuem dono explicito: Estoque, Componentes ou a area Ativos e nao patrimoniados (`itemKind = null`). Cada area possui sua propria arvore. Nomes iguais podem existir em areas diferentes; apenas irmaos do mesmo modulo precisam ter nomes unicos. Filhos pertencem ao mesmo modulo do pai e pastas tambem devem pertencer ao mesmo setor. Uma edicao nao pode trocar a area da categoria.
 
-Nomes/definições de categorias são compartilhados. Perfis, quantidades e equipamentos são restritos aos Pools autorizados.
+ItemProfile exige categoria e pasta do mesmo modulo do cadastro. Ativos, itens nao patrimoniados e importacoes usam exclusivamente a area geral. Consultas `/categories` e `/folders` retornam essa area por padrao; `?kind=STOCK_ITEM` e `?kind=COMPONENT` selecionam as estruturas exclusivas. `?kind=ALL` serve a revisao administrativa do legado, com os vinculos de setores preservados. O catalogo de cada modulo retorna somente suas categorias e rejeita filtros de pasta de outra area.
+
+Na revisao do legado, a categoria deve pertencer ao modulo escolhido e a pasta e selecionada entre as pastas desse modulo e setor. Se nenhuma for informada, o item fica sem pasta; a pasta geral antiga nao e compartilhada implicitamente.
+
+A atualizacao `20261217_separate_structure.sql`, executada depois de `20261217_item_domains.sql`, copia ramos utilizados para estruturas independentes e atualiza somente os vinculos de categorias/pastas dos cadastros classificados. As estruturas originais sao preservadas na area geral. Saldos, IDs dos itens, instalacoes e movimentos sao preservados. As duas atualizacoes devem rodar uma unica vez, com backup e escritas paradas. Pastas ocupadas nao podem ser excluidas.
+
+Definicoes de categorias sao compartilhadas entre setores apenas dentro da mesma area. Pastas, cadastros, quantidades e equipamentos respeitam os setores autorizados.
 
 ## Lotes
 

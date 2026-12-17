@@ -49,11 +49,17 @@ a permissao `STOCK_MANAGE` e respeitam os setores do usuario.
 - Memoria RAM / DDR3 / 4 GB
 - Perifericos / Fones de ouvido
 
-Os nomes sao unicos entre categorias irmas; folhas iguais em ramos diferentes
-sao permitidas. Categorias podem ser gerais ou exclusivas de Estoque/Componentes;
-essa restricao e herdada pelas subcategorias. Alteracoes de hierarquia nao podem
-contrariar os itens ja vinculados. Pastas e subpastas organizam os cadastros
-dentro de cada setor, e o filtro de pasta inclui suas descendentes.
+As abas **Estoque**, **Componentes** e **Ativos e nao patrimoniados** possuem
+arvores independentes. Categorias, pastas e subpastas pertencem a uma unica area;
+nao podem ser compartilhadas nem movidas entre modulos. Os atalhos de Estoque e
+Componentes abrem diretamente sua respectiva aba em `/structure?module=stock`
+ou `/structure?module=components`.
+
+Os nomes sao unicos entre irmaos da mesma area; uma categoria ou pasta chamada
+`Reserva` pode existir em ambos os modulos sem vinculo entre elas. Filhos
+pertencem sempre a mesma area do pai. Pastas tambem pertencem a um setor, e o
+filtro de pasta inclui suas descendentes. A API rejeita categorias/pastas de
+outra area, inclusive em edicoes, importacoes e classificacao do legado.
 Nas importacoes de ativos e nao patrimoniados, use o caminho completo quando
 o nome da categoria for ambiguo; os modelos XLSX ja exibem esses caminhos.
 
@@ -63,6 +69,7 @@ faca backup e execute uma unica vez, a partir da pasta `backend`:
 
 ```powershell
 npx prisma db execute --schema prisma/schema.prisma --file prisma/updates/20261217_item_domains.sql
+npx prisma db execute --schema prisma/schema.prisma --file prisma/updates/20261217_separate_structure.sql
 npm run prisma:generate
 ```
 
@@ -72,7 +79,16 @@ em **Categorias e pastas > Cadastros antigos para revisar**, fora dos totais dos
 dois modulos ate a classificacao manual. A revisao preserva o saldo e o historico,
 exige `STOCK_MANAGE` e nao permite transformar um cadastro com instalacoes em
 item de estoque. O modulo de um cadastro ja classificado nao muda por edicao.
-Nao execute esse script sobre uma base nova ja criada com o schema atualizado.
+Se a primeira atualizacao ja foi aplicada, execute **somente**
+`20261217_separate_structure.sql`. Cada script deve ser executado uma unica vez.
+O segundo copia os ramos usados por Estoque/Componentes para arvores exclusivas,
+incluindo os ancestrais, e atualiza os vinculos dos cadastros. Categorias que ja
+eram explicitamente de um modulo tambem sao copiadas, mesmo vazias. As pastas
+sao copiadas conforme o uso real por itens; pastas vazias permanecem na area
+original. As estruturas originais continuam disponiveis para ativos, nao
+patrimoniados e itens aguardando classificacao. IDs dos itens, saldos,
+instalacoes e historicos nao mudam.
+Nao execute esses scripts sobre uma base nova ja criada com o schema atualizado.
 Nao e necessario resetar o banco nem aceitar perda de dados no `db push`.
 
 ### Pools

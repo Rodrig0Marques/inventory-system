@@ -4,14 +4,16 @@ import { z } from 'zod';
 import { prisma } from '../../plugins/prisma.js';
 import { audit } from '../../utils/audit.js';
 import { serial } from '../../utils/transaction.js';
-import { assertCategoryKind, effectiveKind } from '../stock/classification.js';
+import { assertCategoryKind, effectiveKind, structureScope } from '../stock/classification.js';
 import { descendants, fail, poolScope } from '../../utils/access.js';
 
 export async function categoryRoutes(app: FastifyInstance) {
   app.addHook('onRequest', app.authenticate);
 
   app.get('/', async (request) => {
+    const query = z.object({ kind: z.enum(['GENERAL', 'STOCK_ITEM', 'COMPONENT', 'ALL']).default('GENERAL') }).parse(request.query);
     const categories = await prisma.category.findMany({
+    where: structureScope(query.kind),
     include: {
       assetTypes: true,
       customFields: true,
@@ -38,10 +40,12 @@ export async function categoryRoutes(app: FastifyInstance) {
     const result = await serial(async tx => {
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('category-tree'))`;
       const categories = await tx.category.findMany();
-      if (data.parentId && !categories.some(c => c.id === data.parentId)) fail(400, 'Categoria pai não encontrada.');
-      if (categories.some(c => c.name === data.name && c.parentId === (data.parentId ?? null))) fail(409, 'Já existe uma categoria com esse nome neste nível.');
-      effectiveKind([...categories, { ...data, id: 'new-category', parentId: data.parentId ?? null, itemKind: data.itemKind ?? null }], 'new-category');
-      const category = await tx.category.create({ data });
+      const parent = categories.find(c => c.id === data.parentId);
+      if (data.parentId && !parent) fail(400, 'Categoria pai não encontrada.');
+      const itemKind = data.itemKind === undefined ? parent?.itemKind ?? null : data.itemKind;
+      if (parent && parent.itemKind !== itemKind) fail(409, 'A categoria pai deve pertencer à mesma área.');
+      if (categories.some(c => c.name === data.name && c.itemKind === itemKind && c.parentId === (data.parentId ?? null))) fail(409, 'Já existe uma categoria com esse nome neste nível deste módulo.');
+      const category = await tx.category.create({ data: { ...data, itemKind } });
       await audit(request, 'CREATE', 'Category', category.id, undefined, category, tx);
       return category;
     });
@@ -57,9 +61,11 @@ export async function categoryRoutes(app: FastifyInstance) {
       const before = categories.find(c => c.id === id);
       if (!before) fail(404, 'Categoria não encontrada.');
       const next = { ...before, ...data };
+      if (next.itemKind !== before.itemKind) fail(409, 'A categoria não pode mudar de módulo. Crie uma categoria na área de destino.');
       if (next.parentId && !categories.some(c => c.id === next.parentId)) fail(400, 'Categoria pai não encontrada.');
       if (next.parentId && descendants(categories, id).includes(next.parentId)) fail(400, 'Uma categoria não pode ser movida para sua própria subcategoria.');
-      if (categories.some(c => c.id !== id && c.name === next.name && c.parentId === next.parentId)) fail(409, 'Já existe uma categoria com esse nome neste nível.');
+      if (next.parentId && categories.find(c => c.id === next.parentId)?.itemKind !== before.itemKind) fail(409, 'A categoria pai deve pertencer à mesma área.');
+      if (categories.some(c => c.id !== id && c.itemKind === before.itemKind && c.name === next.name && c.parentId === next.parentId)) fail(409, 'Já existe uma categoria com esse nome neste nível deste módulo.');
       const tree = categories.map(c => c.id === id ? next : c);
       const branch = descendants(tree, id);
       for (const categoryId of branch) effectiveKind(tree, categoryId);

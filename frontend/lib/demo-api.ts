@@ -24,12 +24,18 @@ const categories = [
   { id: 'demo-monitor', name: 'Monitores', parentId: null, itemKind: 'STOCK_ITEM', effectiveKind: 'STOCK_ITEM' },
   { id: 'demo-pc', name: 'Computadores montados', parentId: null, itemKind: 'STOCK_ITEM', effectiveKind: 'STOCK_ITEM' },
   { id: 'demo-geral', name: 'A revisar', parentId: null, effectiveKind: null },
-].map(c => ({ itemKind: null, description: '', assetTotal: 0, _count: { assets: 0, nonPatrimonialItems: 0 }, ...c }));
-const folders = [
-  { id: 'demo-sala', name: 'Sala de TI', poolId: 'demo-ti', parentId: null, pool: pools[0], _count: { assets: 0, children: 1 } },
-  { id: 'demo-bancada', name: 'Bancada de manutenção', poolId: 'demo-ti', parentId: 'demo-sala', pool: pools[0], _count: { assets: 0, children: 0 } },
-  { id: 'demo-reuniao', name: 'Sala de reunião', poolId: 'demo-administrativo', parentId: null, pool: pools[1], _count: { assets: 0, children: 0 } },
+  { id: 'demo-assets', name: 'Computadores', parentId: null, effectiveKind: null },
+].map(c => ({ description: '', assetTotal: 0, _count: { assets: 0, nonPatrimonialItems: 0 }, ...c, itemKind: c.effectiveKind }));
+const folders: Array<{ id: string; name: string; poolId: string; parentId: string | null; pool: typeof pools[number]; _count: { assets: number; children: number }; itemKind: string | null }> = [
+  { id: 'demo-sala', name: 'Sala de TI', poolId: 'demo-ti', parentId: null, itemKind: null, pool: pools[0], _count: { assets: 0, children: 1 } },
+  { id: 'demo-bancada', name: 'Bancada de manutenção', poolId: 'demo-ti', parentId: 'demo-sala', itemKind: null, pool: pools[0], _count: { assets: 0, children: 0 } },
+  { id: 'demo-reuniao', name: 'Sala de reunião', poolId: 'demo-administrativo', parentId: null, itemKind: null, pool: pools[1], _count: { assets: 0, children: 0 } },
 ];
+for (const kind of ['STOCK_ITEM', 'COMPONENT']) {
+  const prefix = kind === 'STOCK_ITEM' ? 'stock' : 'component';
+  folders.push({ id: `demo-${prefix}-sala`, name: 'Reserva', poolId: pools[0].id, parentId: null, pool: pools[0], _count: { assets: 0, children: 1 }, itemKind: kind });
+  folders.push({ id: `demo-${prefix}-bancada`, name: 'Prateleira', poolId: pools[0].id, parentId: `demo-${prefix}-sala`, pool: pools[0], _count: { assets: 0, children: 0 }, itemKind: kind });
+}
 const profiles = [
   { id: 'demo-ram4', name: 'Memória DDR4 4 GB', categoryId: 'demo-ddr4-4gb', kind: 'COMPONENT', specifications: '4 GB · DDR4 · 2666 MHz', available: 20 },
   { id: 'demo-ram3', name: 'Memória DDR3 4 GB', categoryId: 'demo-ddr3-4gb', kind: 'COMPONENT', specifications: '4 GB · DDR3 · 1600 MHz', available: 12 },
@@ -42,12 +48,12 @@ const profiles = [
   { id: 'demo-display', name: 'Monitor 24 polegadas', categoryId: 'demo-monitor', kind: 'STOCK_ITEM', specifications: 'Full HD · HDMI', available: 8 },
   { id: 'demo-desktop', name: 'Computador montado i5', categoryId: 'demo-pc', kind: 'STOCK_ITEM', specifications: 'Core i5 · 8 GB · SSD 480 GB', available: 4 },
   { id: 'demo-legacy', name: 'Cadastro antigo de exemplo', categoryId: 'demo-geral', kind: 'UNCLASSIFIED', specifications: 'Aguardando revisão do responsável', available: 2 },
-].map(p => ({ poolId: pools[0].id, pool: pools[0], folderId: 'demo-bancada', manufacturer: '', model: '', active: true, installed: 0, _count: { components: 0 }, total: p.available, ...p }));
+].map(p => ({ poolId: pools[0].id, pool: pools[0], folderId: p.kind === 'STOCK_ITEM' ? 'demo-stock-bancada' : p.kind === 'COMPONENT' ? 'demo-component-bancada' : 'demo-bancada', manufacturer: '', model: '', active: true, installed: 0, _count: { components: 0 }, total: p.available, ...p }));
 
 function poolSummary(pool: typeof pools[number]) {
   const items = profiles.filter(profile => profile.poolId === pool.id);
   const summary = (kind: string) => { const total = items.filter(p => p.kind === kind).reduce((sum, p) => sum + p.total, 0); return { total, available: total, installed: 0 }; };
-  return { ...pool, categoryCount: new Set(items.map(profile => profile.categoryId)).size, stock: summary('STOCK_ITEM'), components: summary('COMPONENT'), unclassified: summary('UNCLASSIFIED') };
+  return { ...pool, _count: { ...pool._count, folders: folders.filter(f => f.poolId === pool.id).length }, categoryCount: new Set(items.map(profile => profile.categoryId)).size, stock: summary('STOCK_ITEM'), components: summary('COMPONENT'), unclassified: summary('UNCLASSIFIED') };
 }
 
 export async function demoApi<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -68,9 +74,9 @@ export async function demoApi<T>(path: string, options: RequestInit = {}): Promi
   const active = url.searchParams.get('active') || 'true';
   const kind = url.searchParams.get('kind') || 'STOCK_ITEM';
   const folderId = url.searchParams.get('folderId');
-  const scopedProfiles = profiles.filter(profile => profile.kind === kind && (!poolId || profile.poolId === poolId) && (!folderId || profile.folderId === folderId || folderId === 'demo-sala') && active !== 'false');
+  const scopedProfiles = profiles.filter(profile => profile.kind === kind && (!poolId || profile.poolId === poolId) && (!folderId || profile.folderId === folderId || folders.find(f => f.id === profile.folderId)?.parentId === folderId) && active !== 'false');
   const totals = { total: scopedProfiles.reduce((sum, p) => sum + p.total, 0), available: scopedProfiles.reduce((sum, p) => sum + p.available, 0), installed: 0 };
-  const stockCategories = categories.filter(c => !c.effectiveKind || c.effectiveKind === kind).map(category => {
+  const stockCategories = categories.filter(c => c.itemKind === (kind === 'UNCLASSIFIED' ? null : kind)).map(category => {
     const ids = new Set([category.id]);
     let size = 0;
     while (size !== ids.size) {
@@ -85,8 +91,8 @@ export async function demoApi<T>(path: string, options: RequestInit = {}): Promi
   switch (url.pathname) {
     case '/auth/me': result = user; break;
     case '/pools': result = pools.map(poolSummary); break;
-    case '/folders': result = folders.filter(folder => !poolId || folder.poolId === poolId).map(folder => ({ ...folder, _count: { ...folder._count, profiles: profiles.filter(p => p.folderId === folder.id).length } })); break;
-    case '/categories': result = categories; break;
+    case '/folders': result = folders.filter(folder => (!poolId || folder.poolId === poolId) && (url.searchParams.get('kind') === 'ALL' || folder.itemKind === (url.searchParams.get('kind') && url.searchParams.get('kind') !== 'GENERAL' ? url.searchParams.get('kind') : null))).map(folder => ({ ...folder, _count: { ...folder._count, profiles: profiles.filter(p => p.folderId === folder.id).length } })); break;
+    case '/categories': result = categories.filter(c => url.searchParams.get('kind') === 'ALL' || c.itemKind === (url.searchParams.get('kind') && url.searchParams.get('kind') !== 'GENERAL' ? url.searchParams.get('kind') : null)); break;
     case '/stock/catalog': result = { categories: stockCategories, profiles: scopedProfiles, totals }; break;
     case '/stock/movements': result = { items: [], total: 0 }; break;
     case '/assets/summary': result = { total: 0, totalValue: 0, byStatus: [], countsAreGlobal: true }; break;

@@ -104,6 +104,7 @@ model Folder {
   name        String
   description String?
   poolId      String
+  itemKind    ItemKind?
   parentId    String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -113,7 +114,7 @@ model Folder {
   assets      Asset[]
   profiles    ItemProfile[]
 
-  @@unique([poolId, parentId, name])
+  @@unique([poolId, itemKind, parentId, name])
 }
 
 model Category {
@@ -132,7 +133,7 @@ model Category {
   customFields CustomField[]
   assets      Asset[]
 
-  @@unique([parentId, name])
+  @@unique([itemKind, parentId, name])
 }
 
 model AssetType {

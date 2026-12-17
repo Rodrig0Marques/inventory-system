@@ -33,20 +33,21 @@ export async function stockRoutes(app: FastifyInstance) {
   app.get('/catalog', async request => {
     const q = z.object({ kind: z.nativeEnum(ItemKind).default(ItemKind.STOCK_ITEM), folderId: z.string().optional(), poolId: z.string().optional(), active: z.enum(['true', 'false', 'all']).default('true') }).parse(request.query);
     const scope = poolScope(request, q.poolId);
+    const itemKind = q.kind === ItemKind.UNCLASSIFIED ? null : q.kind;
     const [profiles, categories, folders] = await prisma.$transaction(async tx => Promise.all([
       tx.itemProfile.findMany({ where: { ...scope, kind: q.kind, ...(q.active === 'all' ? {} : { active: q.active === 'true' }) }, include: {
         pool: { select: { id: true, name: true } }, category: true, folder: true,
         _count: { select: { components: true } },
         components: { where: { removedAt: null, asset: scope }, select: { quantity: true } },
       }, orderBy: { name: 'asc' } }),
-      tx.category.findMany({ orderBy: { name: 'asc' } }),
-      q.folderId ? tx.folder.findMany({ where: scope, select: { id: true, parentId: true } }) : [],
+      tx.category.findMany({ where: { itemKind }, orderBy: { name: 'asc' } }),
+      q.folderId ? tx.folder.findMany({ where: { ...scope, itemKind }, select: { id: true, parentId: true } }) : [],
     ]), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const items = profiles.map(({ components, ...profile }) => ({ ...profile, ...stockTotals(profile.availableQty, components.reduce((n, c) => n + c.quantity, 0)) }));
     if (q.folderId && !folders.some(f => f.id === q.folderId)) fail(404, 'Pasta não encontrada ou sem acesso.');
     const folderIds = q.folderId ? new Set(descendants(folders, q.folderId)) : null;
     const filteredItems = folderIds ? items.filter(p => p.folderId && folderIds.has(p.folderId)) : items;
-    const tree = categories.filter(c => !effectiveKind(categories, c.id) || effectiveKind(categories, c.id) === q.kind).map(c => {
+    const tree = categories.map(c => {
       const ids = new Set(descendants(categories, c.id));
       const sub = filteredItems.filter(p => ids.has(p.categoryId));
       const available = sub.reduce((n, p) => n + p.available, 0);
@@ -98,9 +99,10 @@ export async function stockRoutes(app: FastifyInstance) {
       await writablePool(request, before.poolId, tx);
       const history = await tx.assetComponent.count({ where: { profileId: id } });
       assertReclassification(before.kind, data.kind, history > 0);
-      await validateProfileLinks(tx, { ...before, ...data });
+      const classification = { ...data, folderId: data.folderId ?? null };
+      await validateProfileLinks(tx, { ...before, ...classification });
       if (await tx.itemProfile.findFirst({ where: { poolId: before.poolId, kind: data.kind, name: data.name ?? before.name, NOT: { id } } })) fail(409, 'Já existe um cadastro com esse nome no módulo de destino. Renomeie o cadastro antes de classificar.');
-      const after = await tx.itemProfile.update({ where: { id }, data });
+      const after = await tx.itemProfile.update({ where: { id }, data: classification });
       await audit(request, 'CLASSIFY', 'ItemProfile', id, before, after, tx);
       return after;
     });

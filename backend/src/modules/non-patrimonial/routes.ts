@@ -35,6 +35,7 @@ async function requireItem(request: Parameters<typeof writablePool>[0], id: stri
 async function requireCategory(tx: Prisma.TransactionClient, categoryId: string) {
   const category = await tx.category.findUnique({ where: { id: categoryId } });
   if (!category) fail(400, 'Categoria não encontrada.');
+  if (category.itemKind !== null) fail(409, 'Itens não patrimoniados devem usar as categorias da área Ativos e não patrimoniados.');
   return category;
 }
 

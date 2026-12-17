@@ -70,7 +70,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
     setCanEdit(hasPermission('STOCK_MANAGE', session));
     setCanAdmin(hasPermission('CATEGORY_EDIT', session));
     api<Pool[]>('/pools').then(setPools).catch(e => setError(e.message));
-    api<Folder[]>('/folders').then(setFolders).catch(e => setError(e.message));
+    api<Folder[]>(`/folders?kind=${kind}`).then(setFolders).catch(e => setError(e.message));
     const q = new URLSearchParams(window.location.search);
     if (!isComponents && q.get('assetId')) { router.replace(`/components?${q.toString()}`); return; }
     if (q.get('poolId')) setPoolId(q.get('poolId')!);
@@ -82,7 +82,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
       if (q.get('tab') === 'assign') setTab('assign');
       if (q.get('assetId')) api<Asset>(`/assets/${encodeURIComponent(q.get('assetId')!)}`).then(a => { setPoolId(a.poolId); setSelected({ [a.id]: a }); setTab('assign'); }).catch(e => setError(e.message));
     }
-  }, [isComponents, router]);
+  }, [isComponents, router, kind]);
   useEffect(() => { let live = true; setLoading(true); refresh().catch(e => { if (live) setError(e.message); }).finally(() => { if (live) setLoading(false); }); return () => { live = false; }; }, [refresh]);
   useEffect(() => {
     if (tab !== 'assign' || !poolId) return;
@@ -178,7 +178,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
     <label className="form-field"><span>Pasta / subpasta</span><select value={folderId} onChange={e => setFolderId(e.target.value)}><option value="">Todas as pastas</option>{folders.filter(f => !poolId || f.poolId === poolId).map(f => <option key={f.id} value={f.id}>{categoryPath(folders, f.id)}</option>)}</select></label><label className="form-field"><span>Cadastros exibidos</span><select value={catalogActive} onChange={event => setCatalogActive(event.target.value)}><option value="true">Ativos</option><option value="false">Arquivados</option><option value="all">Todos</option></select></label><div className="stock-tabs" role="tablist" aria-label={isComponents ? 'Seções de componentes' : 'Seções de estoque'}>{tabs.map(t => <button role="tab" aria-selected={tab === t} type="button" className={tab === t ? 'primary' : 'secondary'} key={t} onClick={() => { setTab(t); setError(''); }}>{({ catalog: isComponents ? 'Perfis técnicos' : 'Saldos', assign: 'Associar a ativos', movements: 'Movimentações' })[t]}</button>)}</div>
 
     {tab === 'catalog' && <>
-      <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Perfis por categoria' : 'Consultar estoque por categoria'}</h2><p>{isComponents ? 'Navegue pelas categorias para encontrar as especificações dos componentes.' : 'Selecione uma categoria para conferir os itens e unidades disponíveis.'}</p></div><Link className="module-switch" href="/structure"><Icon name="hierarchy" />Configurar categorias e pastas<Icon name="arrow" /></Link></div>
+      <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Perfis por categoria' : 'Consultar estoque por categoria'}</h2><p>{isComponents ? 'Navegue pelas categorias para encontrar as especificações dos componentes.' : 'Selecione uma categoria para conferir os itens e unidades disponíveis.'}</p></div><Link className="module-switch" href={`/structure?module=${isComponents ? 'components' : 'stock'}`}><Icon name="hierarchy" />Configurar categorias e pastas<Icon name="arrow" /></Link></div>
         <div className="stock-breadcrumb"><button type="button" onClick={() => setCategoryId('')}>Todas as categorias</button>{currentCategory && <><span>/ {categoryPath(catalog.categories, categoryId)}</span><button type="button" onClick={() => setCategoryId(currentCategory.parentId || '')}>Voltar um nível</button></>}</div>
         <div className="stock-category-grid">{children.map(c => <button type="button" className="stock-category" key={c.id} onClick={() => setCategoryId(c.id)}><strong>{c.name}</strong>{isComponents ? <><span>Perfis técnicos: <b>{number(c.profileCount)}</b></span>{c.description && <small>{c.description}</small>}</> : <><span>Unidades: <b>{number(c.total)}</b></span><span>Disponíveis: <b>{number(c.available)}</b></span></>}</button>)}</div>
         {currentCategory && <div className="notice notice-info">{isComponents ? `${currentCategory.name}: ${number(currentCategory.profileCount)} perfis técnicos, incluindo subcategorias.` : `${currentCategory.name}: ${number(currentCategory.total)} unidades no total, ${number(currentCategory.available)} disponíveis, incluindo subcategorias.`}</div>}

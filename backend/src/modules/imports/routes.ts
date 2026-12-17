@@ -153,7 +153,7 @@ function buildReferenceMap<T extends { id: string; name: string }>(items: T[]) {
 async function validateRows(rows: RawRow[], request: FastifyRequest): Promise<ResolvedRow[]> {
   const [pools, categories] = await Promise.all([
     prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, select: { id: true, name: true } }),
-    prisma.category.findMany({ select: { id: true, name: true, parentId: true, customFields: true } }),
+    prisma.category.findMany({ where: { itemKind: null }, select: { id: true, name: true, parentId: true, customFields: true } }),
   ]);
 
   const poolMap = buildReferenceMap(pools);
@@ -350,7 +350,7 @@ function normalizeNonPatrimonialRow(row: RawRow): NonPatrimonialNormalizedRow {
 async function validateNonPatrimonialRows(rows: RawRow[], request: FastifyRequest, mode: ImportMode = 'CREATE'): Promise<NonPatrimonialResolvedRow[]> {
   const [pools, categories] = await Promise.all([
     prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, select: { id: true, name: true } }),
-    prisma.category.findMany({ select: { id: true, name: true, parentId: true } }),
+    prisma.category.findMany({ where: { itemKind: null }, select: { id: true, name: true, parentId: true } }),
   ]);
   const poolMap = buildReferenceMap(pools);
   const categoryMap = buildReferenceMap(categories);
@@ -511,7 +511,7 @@ export async function importRoutes(app: FastifyInstance) {
   app.get('/template', async (request, reply) => {
     const [pools, categories] = await Promise.all([
       prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, orderBy: { name: 'asc' }, select: { name: true } }),
-      prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, parentId: true } }),
+      prisma.category.findMany({ where: { itemKind: null }, orderBy: { name: 'asc' }, select: { id: true, name: true, parentId: true } }),
     ]);
     const file = createTemplate(pools, categoryPaths(categories).map(c => ({ name: c.path })));
     return reply
@@ -524,7 +524,7 @@ export async function importRoutes(app: FastifyInstance) {
   app.get('/non-patrimonial/template', { preHandler: app.requirePermission(PermissionCode.IMPORT_NON_PATRIMONIAL) }, async (request, reply) => {
     const [pools, categories] = await Promise.all([
       prisma.pool.findMany({ where: { ...poolWhere(request), active: true }, orderBy: { name: 'asc' }, select: { name: true } }),
-      prisma.category.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, parentId: true } }),
+      prisma.category.findMany({ where: { itemKind: null }, orderBy: { name: 'asc' }, select: { id: true, name: true, parentId: true } }),
     ]);
     const file = createNonPatrimonialTemplate(pools, categoryPaths(categories).map(c => ({ name: c.path })));
     return reply
@@ -586,7 +586,8 @@ export async function importRoutes(app: FastifyInstance) {
       for (const row of snapshot.rows.filter(row => !row.errors.length && row.poolId && row.categoryId)) {
         try {
           await operation(request, `${executionId}:row:${row.row}`, 'IMPORT_ROW', { kind, mode: snapshot.mode, fileHash: snapshot.fileHash, row: row.row }, async tx => { await writablePool(request, row.poolId!, tx); }, async tx => {
-            if (!await tx.category.findUnique({ where: { id: row.categoryId! } })) fail(409, 'Categoria removida após a análise.');
+            const category = await tx.category.findUnique({ where: { id: row.categoryId! } });
+            if (!category || category.itemKind !== null) fail(409, 'Categoria removida ou pertencente a outra área após a análise.');
             if (kind === ImportKind.ASSET) {
               const current = row.existingItemId ? await tx.asset.findUnique({ where: { id: row.existingItemId } }) : null;
               if (snapshot.mode === 'UPDATE' && (!current || current.archivedAt || current.poolId !== row.poolId || current.updatedAt.toISOString() !== row.version)) fail(409, 'O ativo mudou após a análise. Analise novamente.');

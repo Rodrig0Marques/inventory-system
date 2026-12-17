@@ -20,9 +20,11 @@ export function effectiveKind(categories: CategoryBranch[], id: string): ItemKin
 }
 
 export function assertCategoryKind(categories: CategoryBranch[], categoryId: string, kind: ItemKind) {
-  if (!categories.some(c => c.id === categoryId)) fail(400, 'Categoria não encontrada.');
-  const scope = effectiveKind(categories, categoryId);
-  if (kind !== ItemKind.UNCLASSIFIED && scope && scope !== kind) fail(409, 'A categoria selecionada pertence ao outro módulo. Escolha uma categoria compatível.');
+  const category = categories.find(c => c.id === categoryId);
+  if (!category) fail(400, 'Categoria não encontrada.');
+  const scope = kind === ItemKind.UNCLASSIFIED ? null : kind;
+  if (category.itemKind !== scope) fail(409, 'A categoria selecionada pertence a outra área. Escolha uma categoria deste módulo.');
+  effectiveKind(categories, categoryId);
 }
 
 export function assertClassified(kind: ItemKind) {
@@ -41,7 +43,11 @@ export function assertReclassification(before: ItemKind, after: ItemKind, hasIns
 
 export async function validateProfileLinks(tx: Prisma.TransactionClient, data: { kind: ItemKind; categoryId: string; poolId: string; folderId?: string | null }) {
   assertCategoryKind(await tx.category.findMany(), data.categoryId, data.kind);
-  if (data.folderId && !await tx.folder.findFirst({ where: { id: data.folderId, poolId: data.poolId } })) fail(400, 'A pasta deve pertencer ao mesmo Setor do item.');
+  if (data.folderId && !await tx.folder.findFirst({ where: { id: data.folderId, poolId: data.poolId, itemKind: data.kind === ItemKind.UNCLASSIFIED ? null : data.kind } })) fail(400, 'A pasta deve pertencer ao mesmo módulo e Setor do item.');
+}
+
+export function structureScope(kind: 'GENERAL' | 'STOCK_ITEM' | 'COMPONENT' | 'ALL') {
+  return kind === 'ALL' ? {} : { itemKind: kind === 'GENERAL' ? null : kind };
 }
 
 export function categoryPaths<T extends { id: string; name: string; parentId: string | null }>(categories: T[]): Array<T & { path: string }> {

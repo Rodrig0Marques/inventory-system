@@ -40,9 +40,10 @@ export async function requireAsset(request: FastifyRequest, id: string, db: Pris
 export async function validateAssetLinks(db: Prisma.TransactionClient, data: { poolId: string; categoryId: string; folderId?: string | null; assetTypeId?: string | null }) {
   const category = await db.category.findUnique({ where: { id: data.categoryId } });
   if (!category) fail(400, 'Categoria não encontrada.');
+  if (category.itemKind !== null) fail(409, 'Ativos devem usar as categorias da área Ativos e não patrimoniados.');
   if (data.folderId) {
     const folder = await db.folder.findUnique({ where: { id: data.folderId } });
-    if (!folder || folder.poolId !== data.poolId) fail(400, 'A pasta deve pertencer ao Setor do ativo.');
+    if (!folder || folder.poolId !== data.poolId || folder.itemKind !== null) fail(400, 'A pasta deve pertencer ao Setor do ativo e à área Ativos e não patrimoniados.');
   }
   if (data.assetTypeId) {
     const type = await db.assetType.findUnique({ where: { id: data.assetTypeId } });
