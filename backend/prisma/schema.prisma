@@ -111,7 +111,8 @@ model Folder {
   pool        Pool     @relation(fields: [poolId], references: [id], onDelete: Cascade)
   parent      Folder?  @relation("FolderTree", fields: [parentId], references: [id], onDelete: SetNull)
   children    Folder[] @relation("FolderTree")
-  assets      Asset[]
+  assets      Asset[] @relation("AssetFolder")
+  stockAssets Asset[] @relation("StockAssetFolder")
   profiles    ItemProfile[]
 
   @@unique([poolId, itemKind, parentId, name])
@@ -131,7 +132,8 @@ model Category {
   nonPatrimonialItems NonPatrimonialItem[]
   assetTypes  AssetType[]
   customFields CustomField[]
-  assets      Asset[]
+  assets      Asset[] @relation("AssetCategory")
+  stockAssets Asset[] @relation("StockAssetCategory")
 
   @@unique([itemKind, parentId, name])
 }
@@ -184,9 +186,14 @@ model Asset {
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
   archivedAt      DateTime?
+  stockEnteredAt  DateTime?
+  stockCategoryId String?
+  stockFolderId   String?
   pool            Pool        @relation(fields: [poolId], references: [id], onDelete: Restrict)
-  folder          Folder?     @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  category        Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  folder          Folder?     @relation("AssetFolder", fields: [folderId], references: [id], onDelete: SetNull)
+  category        Category    @relation("AssetCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  stockCategory   Category?   @relation("StockAssetCategory", fields: [stockCategoryId], references: [id], onDelete: Restrict)
+  stockFolder     Folder?     @relation("StockAssetFolder", fields: [stockFolderId], references: [id], onDelete: Restrict)
   assetType       AssetType?  @relation(fields: [assetTypeId], references: [id], onDelete: SetNull)
   customValues    AssetCustomValue[]
   movements       AssetMovement[]
@@ -195,6 +202,9 @@ model Asset {
   @@unique([poolId, patrimonyNumber])
   @@index([name])
   @@index([serialNumber])
+  @@index([poolId, stockEnteredAt, archivedAt])
+  @@index([stockCategoryId])
+  @@index([stockFolderId])
 }
 
 model AssetCustomValue {

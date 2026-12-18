@@ -9,6 +9,7 @@ import { attachComponents, componentsSchema } from './service.js';
 import { afterRemoval, stockTotals } from './domain.js';
 import { resolveTransferProfile } from './transfers.js';
 import { assertClassified, assertReclassification, effectiveKind, validateProfileLinks } from './classification.js';
+import { stockAssetRoutes } from './patrimonial.js';
 
 const profileSchema = z.object({
   kind: z.enum(['STOCK_ITEM', 'COMPONENT']), folderId: z.string().min(1).nullable().optional(),
@@ -29,6 +30,7 @@ async function accessibleProfile(request: Parameters<typeof assertPool>[0], id: 
 export async function stockRoutes(app: FastifyInstance) {
   app.addHook('onRequest', app.authenticate);
   const write = { preHandler: app.requirePermission(PermissionCode.STOCK_MANAGE) };
+  app.register(stockAssetRoutes);
 
   app.get('/catalog', async request => {
     const q = z.object({ kind: z.nativeEnum(ItemKind).default(ItemKind.STOCK_ITEM), folderId: z.string().optional(), poolId: z.string().optional(), active: z.enum(['true', 'false', 'all']).default('true') }).parse(request.query);

@@ -14,10 +14,10 @@ const poolSchema = z.object({
   active: z.boolean().optional(),
 });
 
-function stockSummary(profiles: Array<{ availableQty: number; components: Array<{ quantity: number }> }>) {
+function stockSummary(profiles: Array<{ availableQty: number; components: Array<{ quantity: number }> }>, assets: Array<{ status: string }> = []) {
   const available = profiles.reduce((n, p) => n + p.availableQty, 0);
   const installed = profiles.reduce((n, p) => n + p.components.reduce((a, c) => a + c.quantity, 0), 0);
-  return { available, installed, total: available + installed };
+  return { available: available + assets.filter(a => a.status === 'AVAILABLE').length, installed, total: available + installed + assets.length };
 }
 
 
@@ -51,14 +51,15 @@ export async function poolRoutes(app: FastifyInstance) {
       where: poolListWhere(request),
       orderBy: { name: 'asc' },
       include: {
-        _count: { select: { assets: { where: { archivedAt: null } }, folders: true, nonPatrimonialItems: { where: { active: true } } } },
+        _count: { select: { assets: { where: { archivedAt: null, stockEnteredAt: null } }, folders: true, nonPatrimonialItems: { where: { active: true } } } },
+        assets: { where: { stockEnteredAt: { not: null }, archivedAt: null }, select: { status: true } },
         profiles: {
           where: { active: true },
           select: { kind: true, availableQty: true, components: { where: { removedAt: null }, select: { quantity: true } } },
         },
       },
     });
-    return pools.map(({ profiles, ...pool }) => ({ ...pool, stock: stockSummary(profiles.filter(p => p.kind === 'STOCK_ITEM')), components: stockSummary(profiles.filter(p => p.kind === 'COMPONENT')), unclassified: stockSummary(profiles.filter(p => p.kind === 'UNCLASSIFIED')) }));
+    return pools.map(({ profiles, assets, ...pool }) => ({ ...pool, stock: stockSummary(profiles.filter(p => p.kind === 'STOCK_ITEM'), assets), components: stockSummary(profiles.filter(p => p.kind === 'COMPONENT')), unclassified: stockSummary(profiles.filter(p => p.kind === 'UNCLASSIFIED')) }));
   });
 
   app.get('/:id', async request => {
@@ -66,7 +67,8 @@ export async function poolRoutes(app: FastifyInstance) {
     const pool = await prisma.pool.findFirst({
       where: poolReadWhere(request, id),
       include: {
-        _count: { select: { assets: { where: { archivedAt: null } }, folders: true, nonPatrimonialItems: { where: { active: true } } } },
+        _count: { select: { assets: { where: { archivedAt: null, stockEnteredAt: null } }, folders: true, nonPatrimonialItems: { where: { active: true } } } },
+        assets: { where: { stockEnteredAt: { not: null }, archivedAt: null }, select: { status: true } },
         profiles: {
           where: { active: true },
           select: { kind: true, availableQty: true, components: { where: { removedAt: null }, select: { quantity: true } } },
@@ -75,13 +77,13 @@ export async function poolRoutes(app: FastifyInstance) {
     });
     if (!pool) fail(404, 'Setor não encontrado ou sem acesso.');
     const [assetCategoryGroups, nonPatrimonialCategoryGroups, profileCategoryGroups] = await Promise.all([
-      prisma.asset.groupBy({ by: ['categoryId'], where: { poolId: id, archivedAt: null }, _count: { _all: true } }),
+      prisma.asset.groupBy({ by: ['categoryId'], where: { poolId: id, archivedAt: null, stockEnteredAt: null }, _count: { _all: true } }),
       prisma.nonPatrimonialItem.groupBy({ by: ['categoryId'], where: { poolId: id, active: true }, _count: { _all: true } }),
       prisma.itemProfile.groupBy({ by: ['categoryId'], where: { poolId: id, active: true }, _count: { _all: true } }),
     ]);
     const categoryIds = new Set([...assetCategoryGroups, ...nonPatrimonialCategoryGroups, ...profileCategoryGroups].map(item => item.categoryId));
-    const { profiles, ...data } = pool;
-    return { ...data, stock: stockSummary(profiles.filter(p => p.kind === 'STOCK_ITEM')), components: stockSummary(profiles.filter(p => p.kind === 'COMPONENT')), unclassified: stockSummary(profiles.filter(p => p.kind === 'UNCLASSIFIED')), categoryCount: categoryIds.size };
+    const { profiles, assets, ...data } = pool;
+    return { ...data, stock: stockSummary(profiles.filter(p => p.kind === 'STOCK_ITEM'), assets), components: stockSummary(profiles.filter(p => p.kind === 'COMPONENT')), unclassified: stockSummary(profiles.filter(p => p.kind === 'UNCLASSIFIED')), categoryCount: categoryIds.size };
   });
 
   app.post('/', createPermission, async (request, reply) => {

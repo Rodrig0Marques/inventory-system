@@ -9,6 +9,7 @@ import { prisma } from '../../plugins/prisma.js';
 import { poolWhere, poolScope, writablePool, fail } from '../../utils/access.js';
 import { operation } from '../../utils/transaction.js';
 import { audit } from '../../utils/audit.js';
+import { hasPermission } from '../../utils/permissions.js';
 import { nextNonPatrimonialCode } from '../non-patrimonial/service.js';
 import { validateCustomValues } from '../assets/custom-fields.js';
 import { readImportErrors, rejectedRowsCsv, type ImportError } from './reports.js';
@@ -590,6 +591,7 @@ export async function importRoutes(app: FastifyInstance) {
             if (!category || category.itemKind !== null) fail(409, 'Categoria removida ou pertencente a outra área após a análise.');
             if (kind === ImportKind.ASSET) {
               const current = row.existingItemId ? await tx.asset.findUnique({ where: { id: row.existingItemId } }) : null;
+              if (current?.stockEnteredAt && !hasPermission(request, PermissionCode.STOCK_MANAGE)) fail(403, 'O patrimônio está no Estoque. Sua conta precisa de permissão para gerenciar estoque antes de atualizá-lo por importação.');
               if (snapshot.mode === 'UPDATE' && (!current || current.archivedAt || current.poolId !== row.poolId || current.updatedAt.toISOString() !== row.version)) fail(409, 'O ativo mudou após a análise. Analise novamente.');
               if (snapshot.mode === 'CREATE' && await tx.asset.findFirst({ where: { poolId: row.poolId, patrimonyNumber: { equals: row.patrimonyNumber, mode: 'insensitive' } } })) fail(409, 'O patrimônio já existe neste Setor.');
               const fields = await tx.customField.findMany({ where: { categoryId: row.categoryId! } });

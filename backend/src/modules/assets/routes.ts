@@ -20,7 +20,11 @@ const assetSchema = z.object({
   folderId: z.string().min(1).optional().nullable(), assetTypeId: z.string().min(1).optional().nullable(), customValues: z.record(z.any()).optional(),
 });
 const idSchema = z.object({ id: z.string().min(1) });
-const include = { pool: true, folder: true, category: true, assetType: true, customValues: { include: { customField: true } } } as const;
+const include = { pool: true, folder: true, category: true, stockCategory: true, stockFolder: true, assetType: true, customValues: { include: { customField: true } } } as const;
+
+function requireStockWrite(request: Parameters<typeof requireAsset>[0], asset: { stockEnteredAt: Date | null }) {
+  if (asset.stockEnteredAt && !hasPermission(request, PermissionCode.STOCK_MANAGE)) fail(403, 'Este patrimônio está no Estoque. É necessário ter permissão para gerenciar estoque.');
+}
 
 async function saveCustom(tx: Prisma.TransactionClient, id: string, categoryId: string, values: Record<string, unknown> = {}) {
   const fields = await tx.customField.findMany({ where: { categoryId } });
@@ -44,7 +48,7 @@ export async function assetRoutes(app: FastifyInstance) {
     // Os quatro indicadores principais do Dashboard podem ser globais para
     // usuários explicitamente autorizados. Detalhes por Pool continuam escopados.
     const scopedWhere: Prisma.AssetWhereInput = poolScope(request);
-    const dashboardWhere: Prisma.AssetWhereInput = { ...(request.canGlobalDashboardStats ? {} : scopedWhere), archivedAt: null };
+    const dashboardWhere: Prisma.AssetWhereInput = { ...(request.canGlobalDashboardStats ? {} : scopedWhere), archivedAt: null, stockEnteredAt: null };
 
     const totalQuery = prisma.asset.count({ where: dashboardWhere });
 
@@ -80,15 +84,25 @@ export async function assetRoutes(app: FastifyInstance) {
   app.get('/', async request => {
     const q = z.object({ search: z.string().optional(), poolId: z.string().optional(), categoryId: z.string().optional(), folderId: z.string().optional(),
       includeDescendants: z.enum(['true', 'false']).default('true'), archived: z.enum(['true', 'false', 'all']).default('false'),
+      area: z.enum(['assets', 'stock', 'all']).default('assets'),
       status: z.nativeEnum(AssetStatus).optional(), page: z.coerce.number().int().positive().default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25) }).parse(request.query);
     const categoryIds = q.categoryId && q.includeDescendants === 'true' ? descendants(await prisma.category.findMany({ select: { id: true, parentId: true } }), q.categoryId) : undefined;
-    const where: Prisma.AssetWhereInput = { ...poolScope(request, q.poolId), archivedAt: q.archived === 'all' ? undefined : q.archived === 'true' ? { not: null } : null, categoryId: categoryIds ? { in: categoryIds } : q.categoryId, folderId: q.folderId, status: q.status,
+    const folderIds = q.folderId && q.includeDescendants === 'true' ? descendants(await prisma.folder.findMany({ where: poolScope(request, q.poolId), select: { id: true, parentId: true } }), q.folderId) : undefined;
+    const where: Prisma.AssetWhereInput = { ...poolScope(request, q.poolId), archivedAt: q.archived === 'all' ? undefined : q.archived === 'true' ? { not: null } : null,
+      stockEnteredAt: q.area === 'all' ? undefined : q.area === 'stock' ? { not: null } : null,
+      [q.area === 'stock' ? 'stockCategoryId' : 'categoryId']: categoryIds ? { in: categoryIds } : q.categoryId,
+      [q.area === 'stock' ? 'stockFolderId' : 'folderId']: folderIds ? { in: folderIds } : q.folderId, status: q.status,
       ...(q.search ? { OR: ['patrimonyNumber', 'name', 'serialNumber', 'manufacturer', 'model', 'description', 'location', 'responsible'].map(field => ({ [field]: { contains: q.search, mode: 'insensitive' } })) } : {}) };
-    const [items, total] = await Promise.all([
-      prisma.asset.findMany({ where, include, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
-      prisma.asset.count({ where }),
-    ]);
-    return { items, total, page: q.page, pageSize: q.pageSize };
+    return prisma.$transaction(async tx => {
+      const [items, total, statuses] = await Promise.all([
+        tx.asset.findMany({ where, include, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+        tx.asset.count({ where }),
+        q.area === 'stock' ? tx.asset.groupBy({ by: ['status'], where: { ...where, AND: [{ archivedAt: null }] }, _count: { _all: true }, orderBy: { status: 'asc' } }) : [],
+      ]);
+      const count = (status: AssetStatus) => statuses.find(s => s.status === status)?._count._all ?? 0;
+      return { items, total, page: q.page, pageSize: q.pageSize,
+        ...(q.area === 'stock' ? { summary: { total, available: count('AVAILABLE'), inUse: count('IN_USE'), other: total - count('AVAILABLE') - count('IN_USE') } } : {}) };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   });
 
   app.get('/global-lookup', async request => {
@@ -121,7 +135,7 @@ export async function assetRoutes(app: FastifyInstance) {
       where,
       select: {
         id: true, patrimonyNumber: true, name: true, description: true, status: true,
-        manufacturer: true, model: true, location: true, responsible: true,
+        manufacturer: true, model: true, location: true, responsible: true, stockEnteredAt: true,
         pool: { select: { id: true, name: true } },
         category: { select: { id: true, name: true } },
         folder: { select: { id: true, name: true } },
@@ -215,6 +229,7 @@ export async function assetRoutes(app: FastifyInstance) {
   async function update(request: Parameters<typeof requireAsset>[0], id: string, data: Partial<z.infer<typeof assetSchema>>, notes?: string, transfer?: { requestId: string; transferComponents: boolean }) {
     const work = async (tx: Prisma.TransactionClient) => {
       const previous = await requireAsset(request, id, tx);
+      requireStockWrite(request, previous);
       if (previous.archivedAt) fail(409, 'Reative o ativo antes de alterar seu cadastro.');
       await writablePool(request, previous.poolId, tx);
       const targetPool = data.poolId ?? previous.poolId;
@@ -234,6 +249,7 @@ export async function assetRoutes(app: FastifyInstance) {
       }
       const { customValues, purchasePrice, purchaseDate, ...base } = data;
       const updated = await tx.asset.update({ where: { id }, data: { ...base, folderId: effective.folderId, assetTypeId: effective.assetTypeId,
+        ...(changesPool && previous.stockEnteredAt ? { stockFolderId: null } : {}),
         ...(purchasePrice !== undefined ? { purchasePrice: purchasePrice == null ? null : new Prisma.Decimal(purchasePrice) } : {}),
         ...(purchaseDate !== undefined ? { purchaseDate: purchaseDate ? new Date(purchaseDate) : null } : {}) } });
       if (updated.categoryId !== previous.categoryId) await tx.assetCustomValue.deleteMany({ where: { assetId: id } });
@@ -269,6 +285,7 @@ export async function assetRoutes(app: FastifyInstance) {
     const { id } = idSchema.parse(request.params);
     return serial(async tx => {
       const previous = await requireAsset(request, id, tx); await writablePool(request, previous.poolId, tx);
+      requireStockWrite(request, previous);
       if (await tx.assetComponent.count({ where: { assetId: id, removedAt: null } })) fail(409, 'O ativo possui componentes instalados. Devolva ou dê baixa nos componentes antes de arquivar.');
       if (!previous.archivedAt) {
         const updated = await tx.asset.update({ where: { id }, data: { archivedAt: new Date() } });
@@ -281,6 +298,7 @@ export async function assetRoutes(app: FastifyInstance) {
     const { id } = idSchema.parse(request.params);
     return serial(async tx => {
       const previous = await requireAsset(request, id, tx); await writablePool(request, previous.poolId, tx);
+      requireStockWrite(request, previous);
       const updated = await tx.asset.update({ where: { id }, data: { archivedAt: null } });
       if (previous.archivedAt) await audit(request, 'REACTIVATE', 'Asset', id, previous, updated, tx);
       return updated;

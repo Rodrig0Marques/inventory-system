@@ -625,3 +625,40 @@ test('structure SQL upgrade copies shared branches without changing balances or 
     }, { timeout: 30000 });
   } catch (error) { if (error !== rollback) throw error; }
 });
+
+test('selected patrimonial goods move atomically to Stock, with concurrent retries and no quantity duplication', async () => {
+  const category = await prisma.category.create({ data: { name: `Fones-${tag}`, itemKind: 'STOCK_ITEM', parentId: stockRoot.id } });
+  const folder = await prisma.folder.create({ data: { name: `Patrimonios-${tag}`, poolId: ti.id, itemKind: 'STOCK_ITEM' } });
+  const originalFolder = await prisma.folder.create({ data: { name: `Origem-${tag}`, poolId: ti.id } });
+  const selected = await Promise.all(['AVAILABLE', 'IN_USE', 'RESERVED'].map((status, i) => prisma.asset.create({ data: {
+    name: 'Fone de teste', patrimonyNumber: `SELECTED-${tag}-${i}`, status: status as 'AVAILABLE' | 'IN_USE' | 'RESERVED',
+    poolId: ti.id, categoryId: computer.id, folderId: originalFolder.id, responsible: i === 1 ? 'Pessoa de teste' : null,
+    serialNumber: `SERIAL-${tag}-${i}`, purchasePrice: 99.90,
+  } })));
+  const part = await makeProfile('Componente preservado no envio', 0);
+  await expect('POST', '/stock/assign', manager, { requestId: randomUUID(), poolId: ti.id, assetIds: [selected[0].id], components: [{ profileId: part.id, quantity: 1, origin: 'REGISTER_INSTALLED' }] }, 200);
+  const profilesBefore = await prisma.itemProfile.count(), ledgerBefore = await prisma.stockMovement.count();
+  const assetIds = selected.slice(0, 2).map(a => a.id);
+  const payload = { requestId: randomUUID(), assetIds, categoryId: category.id, folderId: folder.id, notes: 'Organização de selecionados' };
+  await expect('POST', '/stock/patrimonial/receive', rhManager, payload, 404);
+  const replies = await Promise.all([req('POST', '/stock/patrimonial/receive', manager, payload), req('POST', '/stock/patrimonial/receive', manager, payload)]);
+  for (const r of replies) assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(replies[0].json(), replies[1].json());
+  assert.equal(await prisma.itemProfile.count(), profilesBefore); assert.equal(await prisma.stockMovement.count(), ledgerBefore);
+  for (const old of selected) {
+    const current = await prisma.asset.findUniqueOrThrow({ where: { id: old.id } });
+    assert.equal(current.patrimonyNumber, old.patrimonyNumber); assert.equal(current.status, old.status);
+    assert.equal(current.responsible, old.responsible); assert.equal(current.categoryId, old.categoryId); assert.equal(current.folderId, old.folderId);
+    assert.equal(Boolean(current.stockEnteredAt), assetIds.includes(old.id));
+  }
+  assert.equal(await prisma.assetComponent.count({ where: { assetId: selected[0].id, removedAt: null } }), 1);
+  const stock = await expect('GET', `/assets?area=stock&categoryId=${category.id}&pageSize=1`, manager, undefined, 200);
+  assert.equal(stock.items.length, 1); assert.deepEqual(stock.summary, { total: 2, available: 1, inUse: 1, other: 0 });
+  assert.equal(await prisma.assetMovement.count({ where: { assetId: { in: assetIds }, notes: { startsWith: 'Enviado para Estoque' } } }), 2);
+  await expect('DELETE', `/categories/${category.id}`, admin, undefined, 409);
+  await expect('DELETE', `/folders/${folder.id}`, manager, undefined, 409);
+  await expect('POST', '/stock/patrimonial/receive', manager, { ...payload, requestId: randomUUID(), assetIds: [selected[2].id, selected[0].id] }, 409);
+  assert.equal((await prisma.asset.findUniqueOrThrow({ where: { id: selected[2].id } })).stockEnteredAt, null);
+  await expect('POST', '/stock/patrimonial/return', manager, { requestId: randomUUID(), assetIds: [selected[1].id], notes: 'Retorno para Ativos' }, 200);
+  assert.equal((await prisma.asset.findUniqueOrThrow({ where: { id: selected[1].id } })).stockEnteredAt, null);
+});

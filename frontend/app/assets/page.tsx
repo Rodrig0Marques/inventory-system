@@ -5,6 +5,7 @@ import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from 'react
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '../../components/Icon';
 import { Dialog } from '../../components/Dialog';
+import { AssetStockTransfer } from '../../components/AssetStockTransfer';
 import { downloadCsv } from '../../lib/csv';
 import { categoryPath } from '../../lib/inventory';
 import { api } from '../../lib/api';
@@ -16,6 +17,7 @@ type Folder = { id: string; name: string; poolId: string };
 type Category = AssetCategory;
 type AssetStatus = 'AVAILABLE' | 'IN_USE' | 'RESERVED' | 'MAINTENANCE' | 'DAMAGED' | 'LOST' | 'LOANED' | 'DISPOSED' | 'SOLD' | 'INACTIVE';
 type GlobalAsset = {
+  stockEnteredAt?: string | null;
   id: string; patrimonyNumber: string; name: string; description?: string | null; status: string;
   manufacturer?: string | null; model?: string | null; location?: string | null; responsible?: string | null;
   pool: Pool; category: Category; folder?: { id: string; name: string } | null;
@@ -23,7 +25,7 @@ type GlobalAsset = {
 type Asset = {
   id: string; patrimonyNumber: string; name: string; description?: string | null; manufacturer?: string | null;
   model?: string | null; purchasePrice?: string | number | null; status: AssetStatus; location?: string | null;
-  responsible?: string | null; pool: Pool; category: Category; archivedAt?: string | null;
+  responsible?: string | null; poolId: string; pool: Pool; category: Category; archivedAt?: string | null;
 };
 
 type Filters = { search: string; poolId: string; categoryId: string; status: string; archived: string; includeDescendants: string };
@@ -58,6 +60,9 @@ function AssetsContent() {
   const queryString = searchParams.toString();
   const [items, setItems] = useState<Asset[]>([]);
   const [total, setTotal] = useState(0);
+  const [selectedStock, setSelectedStock] = useState<Record<string, Asset>>({});
+  const [showStockTransfer, setShowStockTransfer] = useState(false);
+  const [canSendStock, setCanSendStock] = useState(false);
   const [page, setPage] = useState(1);
   const [pools, setPools] = useState<Pool[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -153,6 +158,7 @@ function AssetsContent() {
   useEffect(() => {
     const session = getSessionUser();
     setCanCreate(hasPermission('ASSET_CREATE', session));
+    setCanSendStock(hasPermission('ASSET_MOVE', session) && hasPermission('STOCK_MANAGE', session));
     setCanEdit(hasPermission('ASSET_EDIT', session));
     setCanDelete(hasPermission('ASSET_DELETE', session));
     setCanGlobalLookup(hasPermission('GLOBAL_ASSET_LOOKUP', session));
@@ -278,6 +284,14 @@ function AssetsContent() {
     ]);
   }
 
+  const selectedCount = Object.keys(selectedStock).length;
+  const selectable = items.filter(asset => !asset.archivedAt);
+  function toggleStock(asset: Asset) {
+    setSelectedStock(prev => { const next = { ...prev }; if (next[asset.id]) delete next[asset.id]; else if (Object.keys(next).length < 200) next[asset.id] = asset; return next; });
+  }
+  function selectPage() {
+    setSelectedStock(prev => { const next = { ...prev }; for (const asset of selectable) { if (Object.keys(next).length >= 200) break; next[asset.id] = asset; } return next; });
+  }
   const hasStructure = pools.length > 0 && categories.length > 0;
   const activeFilters = [
     { key: 'search', label: appliedFilters.search ? `Busca: ${appliedFilters.search}` : '' },
@@ -317,7 +331,7 @@ function AssetsContent() {
       {globalNotFound.length > 0 && <div className="notice notice-warning"><strong>Não encontrados:</strong> {globalNotFound.join(', ')}</div>}
       {ambiguousCodes.length > 0 && globalSearched && <div className="notice notice-info">Códigos em mais de um Setor: {ambiguousCodes.join(", ")}. Confira o Setor para identificar o ativo.</div>}
       {globalSearched && globalTotal > 50 && <div className="stock-pagination"><button type="button" className="secondary" disabled={globalSearching || globalPage === 1} onClick={() => void globalLookup(undefined, globalPage - 1)}>Anterior</button><span>{globalTotal} resultados · Página {globalPage}</span><button type="button" className="secondary" disabled={globalSearching || globalPage * 50 >= globalTotal} onClick={() => void globalLookup(undefined, globalPage + 1)}>Próxima</button></div>}
-      {globalResults.length > 0 && <div className="table-wrap"><table><thead><tr><th>Patrimônio</th><th>Ativo</th><th>Setor</th><th>Categoria</th><th>Status</th><th>Localização</th><th>Responsável</th></tr></thead><tbody>{globalResults.map(item => <tr key={item.id}><td><span className="patrimony-code">{item.patrimonyNumber}</span></td><td><div className="entity-title">{item.name}</div><div className="entity-subtitle">{[item.manufacturer, item.model].filter(Boolean).join(' - ') || item.description || '-'}</div></td><td><span className="pool-badge">{item.pool.name}</span>{item.folder && <div className="entity-subtitle">{item.folder.name}</div>}</td><td>{item.category.name}</td><td>{statusLabel(item.status)}</td><td>{item.location || '-'}</td><td>{item.responsible || '-'}</td></tr>)}</tbody></table></div>}
+      {globalResults.length > 0 && <div className="table-wrap"><table><thead><tr><th>Patrimônio</th><th>Ativo</th><th>Setor</th><th>Categoria</th><th>Status</th><th>Localização</th><th>Responsável</th></tr></thead><tbody>{globalResults.map(item => <tr key={item.id}><td><span className="patrimony-code">{item.patrimonyNumber}</span></td><td><div className="entity-title">{item.name}{item.stockEnteredAt && <span className="pool-badge">Estoque</span>}</div><div className="entity-subtitle">{[item.manufacturer, item.model].filter(Boolean).join(' - ') || item.description || '-'}</div></td><td><span className="pool-badge">{item.pool.name}</span>{item.folder && <div className="entity-subtitle">{item.folder.name}</div>}</td><td>{item.category.name}</td><td>{statusLabel(item.status)}</td><td>{item.location || '-'}</td><td>{item.responsible || '-'}</td></tr>)}</tbody></table></div>}
     </details>}
 
     {canCreate && !structureLoading && !hasStructure && <div className="notice notice-warning">Para cadastrar ativos, crie pelo menos um <Link href="/pools">Setor</Link> e uma <Link href="/structure">categoria</Link>.</div>}
@@ -345,19 +359,22 @@ function AssetsContent() {
         <button type="button" className="secondary export-button" disabled={loading || !items.length} onClick={exportPage}><Icon name="download" />Exportar página</button>
         <div className="segmented-control view-toggle" role="group" aria-label="Visualização dos ativos">{(['table', 'cards'] as const).map(mode => <button type="button" key={mode} aria-label={mode === 'table' ? 'Visualizar em tabela' : 'Visualizar em cartões'} aria-pressed={view === mode} onClick={() => { setView(mode); try { localStorage.setItem('inventory_asset_view', mode); } catch {} }}><Icon name={mode === 'table' ? 'list' : 'grid'} /></button>)}</div>
       </div></div>
+      {canSendStock && <div className="stock-selection-bar"><span><strong>{selectedCount} selecionado(s)</strong> · seleção mantida entre páginas, até 200 itens</span><button type="button" className="secondary" disabled={loading || !selectable.length || selectedCount >= 200} onClick={selectPage}>Selecionar esta página</button><button type="button" className="secondary" disabled={!selectedCount} onClick={() => setSelectedStock({})}>Limpar seleção</button><button type="button" className="primary" disabled={!selectedCount || loading} onClick={() => setShowStockTransfer(true)}>Enviar para Estoque ({selectedCount})</button></div>}
       {loading ? <div className="asset-list-loading" role="status" aria-label="Carregando ativos">{Array.from({ length: 5 }, (_, index) => <div className="skeleton" key={index} />)}</div> : items.length === 0 ? <div className="empty-state illustrated-empty"><span className="empty-icon"><Icon name="search" /></span><strong>{error ? 'A consulta não foi concluída.' : activeFilters.length ? 'Nenhum ativo com esses filtros.' : 'Tudo pronto para o primeiro ativo.'}</strong><span>{error ? 'Tente atualizar a consulta para continuar.' : activeFilters.length ? 'Experimente outro termo ou remova alguns filtros.' : 'Comece a organizar o patrimônio dos seus setores.'}</span>{error ? <button type="button" className="secondary" onClick={() => { setError(''); void loadAssets().catch(e => setError(e.message)); }}>Tentar novamente</button> : activeFilters.length ? <button type="button" className="secondary" onClick={clearFilters}>Limpar filtros</button> : canCreate && <button type="button" className="primary" onClick={() => { setShowCreate(true); requestAnimationFrame(() => document.getElementById('new-asset')?.scrollIntoView({ block: 'start' })); }}><Icon name="plus" />Cadastrar ativo</button>}</div>
       : view === 'cards' ? <div className="asset-card-grid">{items.map(asset => <article className="asset-preview-card" key={asset.id}>
-        <div className="asset-preview-top"><span className="asset-preview-icon"><Icon name="box" /></span><span className={statusClass(asset.status)}>{statusLabel(asset.status)}</span></div>
+        <div className="asset-preview-top">{canSendStock && <input type="checkbox" aria-label={`Selecionar ${asset.patrimonyNumber}`} disabled={!!asset.archivedAt || (!selectedStock[asset.id] && selectedCount >= 200)} checked={!!selectedStock[asset.id]} onChange={() => toggleStock(asset)} />}<span className="asset-preview-icon"><Icon name="box" /></span><span className={statusClass(asset.status)}>{statusLabel(asset.status)}</span></div>
         <span className="patrimony-code">{asset.patrimonyNumber}</span><Link href={`/assets/${asset.id}`} className="asset-preview-name">{asset.name}</Link><p>{[asset.manufacturer, asset.model].filter(Boolean).join(' · ') || asset.category.name}</p>
         <dl><div><dt>Setor</dt><dd>{asset.pool.name}</dd></div><div><dt>Responsável</dt><dd>{asset.responsible || 'Não informado'}</dd></div><div><dt>Valor de aquisição</dt><dd>{formatPrice(asset.purchasePrice)}</dd></div></dl>
         <div className="asset-preview-footer"><Link className="text-link" href={`/assets/${asset.id}`}>Ver detalhes <Icon name="arrow" /></Link>{asset.archivedAt ? <span className="archived-label">Arquivado</span> : <div className="row-actions">{canEdit && <Link className="table-action" href={`/assets/${asset.id}/edit`}>Editar</Link>}{canDelete && <button type="button" className="icon-danger" aria-label={`Arquivar ativo ${asset.patrimonyNumber}`} onClick={() => { setArchiveError(''); setArchiveTarget(asset); }}>Arquivar</button>}</div>}</div>
         {canDelete && asset.archivedAt && <button type="button" className="secondary" disabled={Boolean(reactivating)} onClick={() => void reactivate(asset)}>{reactivating === asset.id ? 'Reativando…' : 'Reativar ativo'}</button>}
-      </article>)}</div> : <div className="table-wrap asset-data-table" role="region" aria-label="Ativos cadastrados" tabIndex={0}><table><thead><tr><th>Patrimônio / ativo</th><th>Fabricante / modelo</th><th>Valor de aquisição</th><th>Localização</th><th>Responsável</th><th>Status</th><th>Setor / categoria</th>{(canEdit || canDelete) && <th className="align-right">Ações</th>}</tr></thead><tbody>
-        {items.map(asset => <tr key={asset.id}><td><div className="asset-name-cell"><span className="table-asset-icon"><Icon name="box" /></span><div><Link className="entity-title" href={`/assets/${asset.id}`}>{asset.name}</Link><div className="entity-subtitle"><span className="patrimony-code">{asset.patrimonyNumber}</span>{asset.archivedAt && <span className="archived-label">Arquivado</span>}</div></div></div></td><td>{asset.manufacturer || '—'}<div className="entity-subtitle">{asset.model || '—'}</div></td><td className="numeric-cell">{formatPrice(asset.purchasePrice)}</td><td>{asset.location || '—'}</td><td>{asset.responsible || '—'}</td><td><span className={statusClass(asset.status)}>{statusLabel(asset.status)}</span></td><td><Link href={`/assets?poolId=${encodeURIComponent(asset.pool.id)}`} className="pool-badge">{asset.pool.name}</Link><div className="entity-subtitle">{asset.category.name}</div></td>{(canEdit || canDelete) && <td className="align-right"><div className="row-actions">{canEdit && !asset.archivedAt && <Link className="table-action" href={`/assets/${asset.id}/edit`}>Editar</Link>}{canDelete && (asset.archivedAt ? <button type="button" className="table-action" disabled={Boolean(reactivating)} onClick={() => void reactivate(asset)}>{reactivating === asset.id ? 'Reativando…' : 'Reativar'}</button> : <button type="button" className="icon-danger" onClick={() => { setArchiveError(''); setArchiveTarget(asset); }}>Arquivar</button>)}</div></td>}</tr>)}
+      </article>)}</div> : <div className="table-wrap asset-data-table" role="region" aria-label="Ativos cadastrados" tabIndex={0}><table><thead><tr>{canSendStock && <th>Selecionar</th>}<th>Patrimônio / ativo</th><th>Fabricante / modelo</th><th>Valor de aquisição</th><th>Localização</th><th>Responsável</th><th>Status</th><th>Setor / categoria</th>{(canEdit || canDelete) && <th className="align-right">Ações</th>}</tr></thead><tbody>
+        {items.map(asset => <tr key={asset.id}>{canSendStock && <td><input type="checkbox" aria-label={`Selecionar ${asset.patrimonyNumber}`} disabled={!!asset.archivedAt || (!selectedStock[asset.id] && selectedCount >= 200)} checked={!!selectedStock[asset.id]} onChange={() => toggleStock(asset)} /></td>}<td><div className="asset-name-cell"><span className="table-asset-icon"><Icon name="box" /></span><div><Link className="entity-title" href={`/assets/${asset.id}`}>{asset.name}</Link><div className="entity-subtitle"><span className="patrimony-code">{asset.patrimonyNumber}</span>{asset.archivedAt && <span className="archived-label">Arquivado</span>}</div></div></div></td><td>{asset.manufacturer || '—'}<div className="entity-subtitle">{asset.model || '—'}</div></td><td className="numeric-cell">{formatPrice(asset.purchasePrice)}</td><td>{asset.location || '—'}</td><td>{asset.responsible || '—'}</td><td><span className={statusClass(asset.status)}>{statusLabel(asset.status)}</span></td><td><Link href={`/assets?poolId=${encodeURIComponent(asset.pool.id)}`} className="pool-badge">{asset.pool.name}</Link><div className="entity-subtitle">{asset.category.name}</div></td>{(canEdit || canDelete) && <td className="align-right"><div className="row-actions">{canEdit && !asset.archivedAt && <Link className="table-action" href={`/assets/${asset.id}/edit`}>Editar</Link>}{canDelete && (asset.archivedAt ? <button type="button" className="table-action" disabled={Boolean(reactivating)} onClick={() => void reactivate(asset)}>{reactivating === asset.id ? 'Reativando…' : 'Reativar'}</button> : <button type="button" className="icon-danger" onClick={() => { setArchiveError(''); setArchiveTarget(asset); }}>Arquivar</button>)}</div></td>}</tr>)}
       </tbody></table></div>}
       <div className="results-footer"><span role="status">{loading ? 'Atualizando resultados…' : total ? `Exibindo ${((page - 1) * pageSize + 1).toLocaleString('pt-BR')}–${Math.min(page * pageSize, total).toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')} ativos` : 'Nenhum ativo para exibir'}</span><div className="pagination-controls"><button type="button" className="icon-button" aria-label="Página anterior" disabled={loading || page === 1} onClick={() => void changePage(page - 1)}><Icon name="arrow-left" /></button><span>Página {page} de {Math.max(1, Math.ceil(total / pageSize))}</span><button type="button" className="icon-button" aria-label="Próxima página" disabled={loading || page * pageSize >= total} onClick={() => void changePage(page + 1)}><Icon name="arrow" /></button></div></div>
     </section>
 
+    <AssetStockTransfer open={showStockTransfer} assets={Object.values(selectedStock)} onClose={() => setShowStockTransfer(false)} onSuccess={message => { setShowStockTransfer(false); setSelectedStock({}); setSuccess(message); setError(''); void loadAssets().catch(() => setError('Envio concluído. Atualize a página para recarregar os ativos.')); }} />
+    {success.includes('enviado(s) para Estoque') && <p><Link className="text-link" href="/stock?tab=assets">Ver itens enviados no Estoque →</Link></p>}
     <Dialog open={saveDialog} onClose={() => setSaveDialog(false)} title="Salvar visualização" description="Guarde os filtros aplicados para usar novamente neste navegador. Até 8 visualizações por conta.">
       <form className="stack-form" onSubmit={saveView}><label className="form-field"><span>Nome da visualização</span><input autoFocus value={viewName} onChange={event => setViewName(event.target.value)} placeholder="Ex.: Notebooks disponíveis" maxLength={48} required /></label><div className="dialog-actions"><button type="button" className="secondary" onClick={() => setSaveDialog(false)}>Cancelar</button><button className="primary" disabled={!viewName.trim()}><Icon name="bookmark" />Salvar filtros</button></div></form>
     </Dialog>

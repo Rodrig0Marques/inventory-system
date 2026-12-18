@@ -31,6 +31,19 @@ teclados, mouses, monitores e computadores montados. Possui cadastro, saldo
 disponivel, entradas, baixas, transferencias e historico proprios.
 Esses itens nao podem ser instalados como componentes de um ativo.
 
+Em **Ativos**, marque os patrimonios desejados e clique em **Enviar para Estoque**.
+Escolha uma categoria do Estoque, uma pasta opcional do mesmo Setor e informe o motivo.
+Somente os selecionados sao enviados (ate 200 por lote). Patrimonio, responsavel,
+status, componentes instalados e historico permanecem no mesmo cadastro.
+Itens em uso podem ser enviados; somente os de status **Disponivel**, nao arquivados,
+contam como disponiveis. O lote exige `ASSET_MOVE` e `STOCK_MANAGE`.
+
+O Estoque abre em **Itens com patrimonio**, com filtros, status e acesso ao historico
+individual. Use **Retornar selecionados para Ativos** para desfazer a organizacao.
+A categoria e pasta de origem sao preservadas para esse retorno. **Itens por quantidade**
+continua controlando unidades sem patrimonio individual, com entradas/baixas proprias.
+Enviar um patrimonio nunca cria saldo por quantidade, evitando contagem duplicada.
+
 ### Componentes
 A tela **Componentes** (`/components`) controla pecas internas de maquinas:
 memoria RAM, processadores, placas-mae e armazenamento interno.
@@ -70,6 +83,7 @@ faca backup e execute uma unica vez, a partir da pasta `backend`:
 ```powershell
 npx prisma db execute --schema prisma/schema.prisma --file prisma/updates/20261217_item_domains.sql
 npx prisma db execute --schema prisma/schema.prisma --file prisma/updates/20261217_separate_structure.sql
+npx prisma db execute --schema prisma/schema.prisma --file prisma/updates/20261218_stock_assets.sql
 npm run prisma:generate
 ```
 
@@ -79,8 +93,9 @@ em **Categorias e pastas > Cadastros antigos para revisar**, fora dos totais dos
 dois modulos ate a classificacao manual. A revisao preserva o saldo e o historico,
 exige `STOCK_MANAGE` e nao permite transformar um cadastro com instalacoes em
 item de estoque. O modulo de um cadastro ja classificado nao muda por edicao.
-Se a primeira atualizacao ja foi aplicada, execute **somente**
-`20261217_separate_structure.sql`. Cada script deve ser executado uma unica vez.
+Execute somente os scripts que ainda nao foram aplicados, na ordem acima. Se as duas
+atualizacoes de 17/12 ja foram aplicadas, execute **somente** `20261218_stock_assets.sql`.
+Cada script deve ser executado uma unica vez.
 O segundo copia os ramos usados por Estoque/Componentes para arvores exclusivas,
 incluindo os ancestrais, e atualiza os vinculos dos cadastros. Categorias que ja
 eram explicitamente de um modulo tambem sao copiadas, mesmo vazias. As pastas
@@ -88,6 +103,8 @@ sao copiadas conforme o uso real por itens; pastas vazias permanecem na area
 original. As estruturas originais continuam disponiveis para ativos, nao
 patrimoniados e itens aguardando classificacao. IDs dos itens, saldos,
 instalacoes e historicos nao mudam.
+O terceiro adiciona campos opcionais para a organizacao dos patrimonios no Estoque.
+Nenhum ativo e movido automaticamente; todos continuam em Ativos ate serem selecionados.
 Nao execute esses scripts sobre uma base nova ja criada com o schema atualizado.
 Nao e necessario resetar o banco nem aceitar perda de dados no `db push`.
 

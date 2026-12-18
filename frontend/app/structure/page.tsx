@@ -18,7 +18,7 @@ type Folder = {
   poolId: string;
   parentId?: string | null;
   pool: Pool;
-  _count: { assets: number; children: number; profiles?: number };
+  _count: { assets: number; stockAssets?: number; children: number; profiles?: number };
 };
 type Category = {
   itemKind?: 'STOCK_ITEM' | 'COMPONENT' | null;
@@ -27,7 +27,7 @@ type Category = {
   id: string;
   name: string;
   description?: string | null;
-  _count: { assets: number; nonPatrimonialItems?: number };
+  _count: { assets: number; stockAssets?: number; nonPatrimonialItems?: number };
 };
 
 export default function StructurePage() {
@@ -244,7 +244,7 @@ export default function StructurePage() {
         <tbody>{categories.map(category => <tr key={category.id}>
           <td><div className="structure-category-name"><span className="category-symbol"><Icon name="hierarchy" /></span><div><strong>{category.name}</strong><div className="entity-subtitle">{category.effectiveKind === 'COMPONENT' ? 'Componentes' : category.effectiveKind === 'STOCK_ITEM' ? 'Estoque' : 'Geral'}</div>{category.description && <div className="entity-subtitle">{category.description}</div>}</div></div></td>
           <td>{category.parentId ? categoryPath(categories, category.parentId) : <span className="structure-root">Categoria principal</span>}</td>
-          <td><div className="structure-item-links">{scope === 'GENERAL' ? <><Link href={`/assets?categoryId=${encodeURIComponent(category.id)}`}>Ativos ({category._count.assets})</Link><Link href={`/non-patrimonial?categoryId=${encodeURIComponent(category.id)}`}>Não patrimoniados ({category._count.nonPatrimonialItems || 0})</Link></> : <Link href={`${modulePath}?categoryId=${encodeURIComponent(category.id)}`}>Ver em {scopeLabel} <Icon name="arrow" /></Link>}</div></td>
+          <td><div className="structure-item-links">{scope === 'GENERAL' ? <><Link href={`/assets?categoryId=${encodeURIComponent(category.id)}`}>Ativos ({category._count.assets})</Link><Link href={`/non-patrimonial?categoryId=${encodeURIComponent(category.id)}`}>Não patrimoniados ({category._count.nonPatrimonialItems || 0})</Link></> : scope === 'STOCK_ITEM' ? <><Link href={`/stock?tab=assets&categoryId=${encodeURIComponent(category.id)}`}>Com patrimônio ({category._count.stockAssets || 0})</Link><Link href={`/stock?tab=catalog&categoryId=${encodeURIComponent(category.id)}`}>Por quantidade <Icon name="arrow" /></Link></> : <Link href={`${modulePath}?categoryId=${encodeURIComponent(category.id)}`}>Ver em {scopeLabel} <Icon name="arrow" /></Link>}</div></td>
           {(canEditCategory || canDeleteCategory) && <td><div className="row-actions">{canEditCategory && <button type="button" className="table-action" disabled={busy} onClick={() => startEditCategory(category)} aria-label={`Editar categoria ${category.name}`}>Editar</button>}{canDeleteCategory && <button type="button" className="mini-delete" disabled={busy} onClick={() => removeCategory(category)} aria-label={`Excluir categoria ${category.name}`}>Excluir</button>}</div></td>}
         </tr>)}
         {categories.length === 0 && <tr><td colSpan={canEditCategory || canDeleteCategory ? 4 : 3}><div className="empty-state">{loading ? 'Carregando categorias...' : 'Nenhuma categoria cadastrada nesta área.'}</div></td></tr>}
@@ -263,7 +263,7 @@ export default function StructurePage() {
               <td><span className="pool-badge">{folder.pool.name}</span></td>
               <td><div className="entity-title">{folder.name}</div></td>
               <td>{folder.parentId ? categoryPath(folders, folder.parentId) : 'Raiz'}</td>
-              <td>{scope === 'GENERAL' ? folder._count.assets : folder._count.profiles || 0}</td><td>{folder._count.children}</td>
+              <td>{scope === 'GENERAL' ? folder._count.assets : (folder._count.profiles || 0) + (folder._count.stockAssets || 0)}</td><td>{folder._count.children}</td>
               {canDeleteFolder && <td className="align-right"><button type="button" className="icon-danger" disabled={busy} onClick={() => removeFolder(folder)}>Excluir</button></td>}
             </tr>)}
             {folders.length === 0 && <tr><td colSpan={canDeleteFolder ? 6 : 5}><div className="empty-state">{loading ? 'Carregando pastas...' : 'Nenhuma pasta cadastrada nesta área.'}</div></td></tr>}

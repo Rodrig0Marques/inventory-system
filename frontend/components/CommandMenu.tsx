@@ -8,7 +8,7 @@ import { hasPermission, type SessionUser } from '../lib/session';
 import { Dialog } from './Dialog';
 import { Icon, type IconName } from './Icon';
 
-type AssetResult = { id: string; name: string; patrimonyNumber: string; pool: { name: string } };
+type AssetResult = { stockEnteredAt?: string | null; id: string; name: string; patrimonyNumber: string; pool: { name: string } };
 type Command = { id: string; href: string; label: string; detail: string; icon: IconName; group: string };
 
 export function CommandMenu({ open, onClose, user }: { open: boolean; onClose: () => void; user: SessionUser | null }) {
@@ -30,7 +30,7 @@ export function CommandMenu({ open, onClose, user }: { open: boolean; onClose: (
     const controller = new AbortController();
     setLoading(true); setError(''); setAssets([]);
     const timer = window.setTimeout(() => {
-      api<{ items: AssetResult[] }>(`/assets?search=${encodeURIComponent(search)}&pageSize=5`, { signal: controller.signal })
+      api<{ items: AssetResult[] }>(`/assets?area=all&search=${encodeURIComponent(search)}&pageSize=5`, { signal: controller.signal })
         .then(result => { if (!controller.signal.aborted) setAssets(result.items); })
         .catch(() => { if (!controller.signal.aborted) setError('Não foi possível consultar os ativos. Tente novamente.'); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -44,7 +44,7 @@ export function CommandMenu({ open, onClose, user }: { open: boolean; onClose: (
     if (hasPermission('ASSET_CREATE', user)) routes.push({ id: 'create', href: '/assets#new-asset', label: 'Cadastrar novo ativo', detail: 'Patrimônio', icon: 'plus', group: 'Ações rápidas' });
     const matches = routes.filter(item => normalizeSearch(`${item.label} ${item.detail}`).includes(normalizeSearch(search)));
     if (search.length >= 2) {
-      matches.push(...assets.map(asset => ({ id: asset.id, href: `/assets/${asset.id}`, label: asset.name, detail: `${asset.patrimonyNumber} · ${asset.pool.name}`, icon: 'box' as IconName, group: 'Ativos encontrados' })));
+      matches.push(...assets.map(asset => ({ id: asset.id, href: `/assets/${asset.id}`, label: asset.name, detail: `${asset.patrimonyNumber} · ${asset.pool.name}${asset.stockEnteredAt ? " · Estoque" : ""}`, icon: 'box' as IconName, group: 'Ativos encontrados' })));
       matches.push({ id: 'search-all', href: `/assets?search=${encodeURIComponent(search)}`, label: `Buscar “${search}” em ativos`, detail: 'Ver todos os resultados', icon: 'search', group: 'Pesquisa' });
     }
     return matches;

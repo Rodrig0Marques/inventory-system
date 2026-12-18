@@ -26,6 +26,7 @@ type Folder = { id: string; name: string; poolId: string; parentId?: string | nu
 type Category = AssetCategory;
 
 type Asset = {
+  stockEnteredAt?: string | null;
   archivedAt?: string | null;
   assetTypeId?: string | null;
   customValues?: Array<{ value: CustomValue; customField: { key: string } }>;
@@ -101,6 +102,7 @@ export default function EditAssetPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [inStock, setInStock] = useState(false);
   const [canMove, setCanMove] = useState(false);
   const [canTransferComponents, setCanTransferComponents] = useState(false);
   const [transferComponents, setTransferComponents] = useState(false);
@@ -126,6 +128,8 @@ export default function EditAssetPage() {
     ])
       .then(([asset, poolData, folderData, categoryData]) => {
         if (asset.archivedAt) { router.replace(`/assets/${id}`); return; }
+        if (asset.stockEnteredAt && !hasPermission('STOCK_MANAGE', session)) { router.replace(`/assets/${id}`); return; }
+        setInStock(Boolean(asset.stockEnteredAt));
         setOriginalPoolId(asset.poolId); setAssetTypeId(asset.assetTypeId || '');
         setCustomValues(Object.fromEntries((asset.customValues || []).map(value => [value.customField.key, value.value])));
         setForm(toForm(asset));
@@ -196,6 +200,7 @@ export default function EditAssetPage() {
     </div>
 
     {(error || success) && <div className={`notice ${error ? 'notice-error' : 'notice-success'}`}>{error || success}</div>}
+    {inStock && <div className="notice notice-info">Este patrimônio está no <Link href="/stock?tab=assets">Estoque</Link>. Alterar o status atualiza sua disponibilidade. Categoria e pasta abaixo são a classificação de origem; para reclassificar no Estoque, retorne o item para Ativos e envie novamente. Ao mudar o Setor, a pasta do Estoque será removida.</div>}
 
     {form && <section className="card section-card">
       <div className="section-heading">

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Icon } from './Icon';
 import { AvailableStockTransfer } from './AvailableStockTransfer';
+import { StockAssetList } from './StockAssetList';
 import { useRouter } from 'next/navigation';
 import { cloneElement, FormEvent, isValidElement, ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../lib/api';
@@ -15,7 +16,7 @@ type Folder = CategoryNode & { poolId: string };
 type Category = CategoryNode & Totals & { effectiveKind?: string | null; profileCount: number; description?: string | null };
 type Profile = Totals & { kind: 'STOCK_ITEM' | 'COMPONENT'; folderId?: string | null; active: boolean; id: string; name: string; poolId: string; categoryId: string; description?: string; specifications?: string; manufacturer?: string; model?: string; pool: Pool };
 type Catalog = { profiles: Profile[]; categories: Category[]; totals: Totals };
-type Asset = { id: string; name: string; patrimonyNumber: string; poolId: string };
+type Asset = { id: string; name: string; patrimonyNumber: string; poolId: string; stockEnteredAt?: string | null };
 type Part = { profileId: string; quantity: number; origin: 'FROM_STOCK' | 'REGISTER_INSTALLED' };
 type Movement = { id: string; type: string; quantity: number; availableAfter: number; createdAt: string; notes?: string; profile: { name: string; pool: { name: string } } };
 const blankProfile = { folderId: '', name: '', categoryId: '', description: '', manufacturer: '', model: '', specifications: '', initialAvailable: 0 };
@@ -49,7 +50,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
   const [pools, setPools] = useState<Pool[]>([]), [poolId, setPoolId] = useState('');
   const [catalog, setCatalog] = useState<Catalog>(initial), [categoryId, setCategoryId] = useState('');
   const [catalogActive, setCatalogActive] = useState('true');
-  const [tab, setTab] = useState<'catalog' | 'assign' | 'movements'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'assets' | 'assign' | 'movements'>(isComponents ? 'catalog' : 'assets');
   const [error, setError] = useState(''), [success, setSuccess] = useState(''), [busy, setBusy] = useState(false);
   const [canEdit, setCanEdit] = useState(false), [canAdmin, setCanAdmin] = useState(false), [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(blankProfile), [editing, setEditing] = useState(''), [showProfile, setShowProfile] = useState(false);
@@ -78,6 +79,8 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
     if (q.get('categoryId')) setCategoryId(q.get('categoryId')!);
     if (['false', 'all'].includes(q.get('active') || '')) setCatalogActive(q.get('active')!);
     if (q.get('tab') === 'movements') setTab('movements');
+    if (q.get('tab') === 'catalog') setTab('catalog');
+    if (!isComponents && q.get('tab') === 'assets') setTab('assets');
     if (isComponents && hasPermission('STOCK_MANAGE', session)) {
       if (q.get('tab') === 'assign') setTab('assign');
       if (q.get('assetId')) api<Asset>(`/assets/${encodeURIComponent(q.get('assetId')!)}`).then(a => { setPoolId(a.poolId); setSelected({ [a.id]: a }); setTab('assign'); }).catch(e => setError(e.message));
@@ -87,7 +90,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
   useEffect(() => {
     if (tab !== 'assign' || !poolId) return;
     let live = true;
-    api<{ items: Asset[]; total: number }>(`/assets?poolId=${encodeURIComponent(poolId)}&page=${assetPage}&pageSize=25&search=${encodeURIComponent(search)}`).then(r => { if (live) { setAssets(r.items); setAssetTotal(r.total); } }).catch(e => { if (live) setError(e.message); });
+    api<{ items: Asset[]; total: number }>(`/assets?area=all&poolId=${encodeURIComponent(poolId)}&page=${assetPage}&pageSize=25&search=${encodeURIComponent(search)}`).then(r => { if (live) { setAssets(r.items); setAssetTotal(r.total); } }).catch(e => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [tab, poolId, search, assetPage]);
   useEffect(() => {
@@ -101,10 +104,10 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
   const visibleProfiles = catalog.profiles.filter(p => !scope || scope.has(p.categoryId));
   const children = catalog.categories.filter(c => (c.parentId || '') === categoryId);
   const currentCategory = catalog.categories.find(c => c.id === categoryId);
-  const tabs = isComponents && canEdit ? ['catalog', 'assign', 'movements'] as const : ['catalog', 'movements'] as const;
+  const tabs = isComponents && canEdit ? ['catalog', 'assign', 'movements'] as const : isComponents ? ['catalog', 'movements'] as const : ['assets', 'catalog', 'movements'] as const;
   const metrics: Array<[string, number]> = isComponents
     ? [['Total de componentes', catalog.totals.total], ['Disponíveis', catalog.totals.available], ['Instalados em máquinas', catalog.totals.installed]]
-    : [['Unidades em estoque', catalog.totals.available], ['Itens cadastrados', catalog.profiles.length], ['Categorias com itens', new Set(catalog.profiles.map(p => p.categoryId)).size]];
+    : [['Disponíveis sem patrimônio', catalog.totals.available], ['Cadastros por quantidade', catalog.profiles.length], ['Categorias com itens por quantidade', new Set(catalog.profiles.map(p => p.categoryId)).size]];
 
   function moduleHref(path: '/stock' | '/components', overrides: { poolId?: string; categoryId?: string; tab?: 'assign' | 'movements' } = {}) {
     const query = new URLSearchParams();
@@ -173,17 +176,18 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
     <div className="module-purpose"><Icon name={isComponents ? 'chip' : 'layers'} /><p><strong>{isComponents ? 'Peças que compõem uma máquina.' : 'Produtos e equipamentos completos.'}</strong> {isComponents ? 'Memória RAM, processador, placa-mãe e armazenamento interno. Cadastre, movimente e instale as peças por aqui.' : 'Fone de ouvido, teclado, mouse, monitor e computador montado. Cadastre os itens e acompanhe as unidades disponíveis por aqui.'} <Link href={moduleHref(isComponents ? '/stock' : '/components', { categoryId: '' })}>Abrir {isComponents ? 'Estoque' : 'Componentes'} <Icon name="arrow" /></Link></p></div>
     {(error || success) && <div role="status" className={`notice ${error ? 'notice-error' : 'notice-success'}`}>{error || success}</div>}
     {!pools.length && !loading && <div className="notice notice-info">Nenhum Setor disponível. Solicite ao administrador a liberação dos seus Setores em Usuários.</div>}
-    <div className="stock-kpis">{metrics.map(([label, value]) => <div className="card stock-kpi" key={label}><span>{label}</span><strong>{number(value)}</strong></div>)}</div>
-    <p className="field-help">{isComponents ? 'Total = disponíveis + instalados. Use categorias como Memória RAM / DDR4 / 4 GB para distinguir as especificações.' : 'O saldo representa unidades disponíveis. O cadastro patrimonial individual continua em Ativos.'}</p>
-    <label className="form-field"><span>Pasta / subpasta</span><select value={folderId} onChange={e => setFolderId(e.target.value)}><option value="">Todas as pastas</option>{folders.filter(f => !poolId || f.poolId === poolId).map(f => <option key={f.id} value={f.id}>{categoryPath(folders, f.id)}</option>)}</select></label><label className="form-field"><span>Cadastros exibidos</span><select value={catalogActive} onChange={event => setCatalogActive(event.target.value)}><option value="true">Ativos</option><option value="false">Arquivados</option><option value="all">Todos</option></select></label><div className="stock-tabs" role="tablist" aria-label={isComponents ? 'Seções de componentes' : 'Seções de estoque'}>{tabs.map(t => <button role="tab" aria-selected={tab === t} type="button" className={tab === t ? 'primary' : 'secondary'} key={t} onClick={() => { setTab(t); setError(''); }}>{({ catalog: isComponents ? 'Perfis técnicos' : 'Saldos', assign: 'Associar a ativos', movements: 'Movimentações' })[t]}</button>)}</div>
+    <div className="stock-kpis" hidden={!isComponents && tab === 'assets'}>{metrics.map(([label, value]) => <div className="card stock-kpi" key={label}><span>{label}</span><strong>{number(value)}</strong></div>)}</div>
+    <p className="field-help">{isComponents ? 'Total = disponíveis + instalados. Use categorias como Memória RAM / DDR4 / 4 GB para distinguir as especificações.' : 'Itens com patrimônio mantêm seu controle individual. Itens por quantidade possuem saldo e movimentações próprios.'}</p>
+    <label className="form-field"><span>Pasta / subpasta</span><select value={folderId} onChange={e => setFolderId(e.target.value)}><option value="">Todas as pastas</option>{folders.filter(f => !poolId || f.poolId === poolId).map(f => <option key={f.id} value={f.id}>{categoryPath(folders, f.id)}</option>)}</select></label><label className="form-field" hidden={tab === 'assets'}><span>Cadastros exibidos</span><select value={catalogActive} onChange={event => setCatalogActive(event.target.value)}><option value="true">Ativos</option><option value="false">Arquivados</option><option value="all">Todos</option></select></label><div className="stock-tabs" role="tablist" aria-label={isComponents ? 'Seções de componentes' : 'Seções de estoque'}>{tabs.map(t => <button role="tab" aria-selected={tab === t} type="button" className={tab === t ? 'primary' : 'secondary'} key={t} onClick={() => { setTab(t); setError(''); }}>{({ catalog: isComponents ? 'Perfis técnicos' : 'Itens por quantidade', assets: 'Itens com patrimônio', assign: 'Associar a ativos', movements: isComponents ? 'Movimentações' : 'Movimentações por quantidade' })[t]}</button>)}</div>
 
+    {!isComponents && tab === 'assets' && <StockAssetList poolId={poolId} folderId={folderId} categories={catalog.categories} initialCategoryId={categoryId} />}
     {tab === 'catalog' && <>
       <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Perfis por categoria' : 'Consultar estoque por categoria'}</h2><p>{isComponents ? 'Navegue pelas categorias para encontrar as especificações dos componentes.' : 'Selecione uma categoria para conferir os itens e unidades disponíveis.'}</p></div><Link className="module-switch" href={`/structure?module=${isComponents ? 'components' : 'stock'}`}><Icon name="hierarchy" />Configurar categorias e pastas<Icon name="arrow" /></Link></div>
         <div className="stock-breadcrumb"><button type="button" onClick={() => setCategoryId('')}>Todas as categorias</button>{currentCategory && <><span>/ {categoryPath(catalog.categories, categoryId)}</span><button type="button" onClick={() => setCategoryId(currentCategory.parentId || '')}>Voltar um nível</button></>}</div>
         <div className="stock-category-grid">{children.map(c => <button type="button" className="stock-category" key={c.id} onClick={() => setCategoryId(c.id)}><strong>{c.name}</strong>{isComponents ? <><span>Perfis técnicos: <b>{number(c.profileCount)}</b></span>{c.description && <small>{c.description}</small>}</> : <><span>Unidades: <b>{number(c.total)}</b></span><span>Disponíveis: <b>{number(c.available)}</b></span></>}</button>)}</div>
         {currentCategory && <div className="notice notice-info">{isComponents ? `${currentCategory.name}: ${number(currentCategory.profileCount)} perfis técnicos, incluindo subcategorias.` : `${currentCategory.name}: ${number(currentCategory.total)} unidades no total, ${number(currentCategory.available)} disponíveis, incluindo subcategorias.`}</div>}
       </section>
-      <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Componentes cadastrados' : 'Itens de estoque'}</h2><p>{isComponents ? 'Defina nome, fabricante, modelo e especificações de cada perfil.' : 'Registre entradas e baixas ou transfira as unidades disponíveis para outro setor.'}</p></div>{canEdit && <button type="button" className="primary" disabled={!poolId} onClick={() => { setEditing(''); setProfile({ ...blankProfile, categoryId }); setShowProfile(!showProfile); }}>{isComponents ? '+ Novo componente' : '+ Novo item'}</button>}</div>
+      <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Componentes cadastrados' : 'Itens de estoque'}</h2><p>{isComponents ? 'Defina nome, fabricante, modelo e especificações de cada perfil.' : 'Controle unidades sem patrimônio individual. Para os itens enviados de Ativos, abra Itens com patrimônio.'}</p></div>{canEdit && <button type="button" className="primary" disabled={!poolId} onClick={() => { setEditing(''); setProfile({ ...blankProfile, categoryId }); setShowProfile(!showProfile); }}>{isComponents ? '+ Novo componente' : '+ Novo item'}</button>}</div>
         {canEdit && !poolId && <p className="field-help">Selecione um Setor no topo para criar um cadastro.</p>}
         {canEdit && showProfile && <form onSubmit={saveProfile} className="stock-profile-form">
           <div className="stock-form-grid"><Field label={isComponents ? "Nome do componente *" : "Nome do item *"}><input required maxLength={200} value={profile.name} onChange={e => setProfile({ ...profile, name: e.target.value })} /></Field>
@@ -215,7 +219,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
     {isComponents && tab === 'assign' && canEdit && <section className="card section-card"><div className="section-heading"><div><h2>Associar componentes a ativos existentes</h2><p>Selecione os equipamentos e a quantidade por equipamento. O lote inteiro é validado antes da gravação.</p></div></div>
       {!poolId ? <div className="notice notice-info">Selecione um Setor no topo.</div> : <form onSubmit={assign}>
         <Field label="Buscar equipamento"><input value={search} onChange={e => { setSearch(e.target.value); setAssetPage(1); }} placeholder="Patrimônio ou nome" /></Field>
-        <div className="asset-picker">{assets.map(a => <label key={a.id}><input type="checkbox" checked={!!selected[a.id]} onChange={e => setSelected(prev => { const next = { ...prev }; if (e.target.checked) next[a.id] = a; else delete next[a.id]; return next; })} /><span><b>{a.patrimonyNumber}</b> {a.name}</span><Link className="table-action" href={`/assets/${a.id}`}>Detalhes</Link></label>)}</div>
+        <div className="asset-picker">{assets.map(a => <label key={a.id}><input type="checkbox" checked={!!selected[a.id]} onChange={e => setSelected(prev => { const next = { ...prev }; if (e.target.checked) next[a.id] = a; else delete next[a.id]; return next; })} /><span><b>{a.patrimonyNumber}</b> {a.name}{a.stockEnteredAt ? " · Estoque" : ""}</span><Link className="table-action" href={`/assets/${a.id}`}>Detalhes</Link></label>)}</div>
         <div className="stock-pagination"><button type="button" className="secondary" disabled={assetPage === 1} onClick={() => setAssetPage(assetPage - 1)}>Anterior</button><span>Página {assetPage} | {assetTotal} ativos | {Object.keys(selected).length} selecionados</span><button type="button" className="secondary" disabled={assetPage * 25 >= assetTotal} onClick={() => setAssetPage(assetPage + 1)}>Próxima</button></div>
         <Components value={parts} onChange={setParts} profiles={catalog.profiles.filter(p => p.active)} count={Object.keys(selected).length} />
         <div className="form-actions-row"><button type="button" className="secondary" onClick={() => setSelected({})}>Limpar seleção</button><button className="primary" disabled={busy || !Object.keys(selected).length || Object.keys(selected).length > 200 || !parts.length}>{busy ? 'Associando...' : `Associar a ${Object.keys(selected).length} ativo(s)`}</button></div>
@@ -223,7 +227,7 @@ export function StockWorkspace({ mode }: { mode: 'stock' | 'components' }) {
     </section>}
 
 
-    {tab === 'movements' && <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Movimentações de componentes' : 'Movimentações de estoque'}</h2><p>Histórico dos Setores aos quais você tem acesso, somente dos cadastros deste módulo.</p></div></div><div className="table-wrap"><table><thead><tr><th>Data</th><th>Setor</th><th>Perfil</th><th>Operação</th><th>Quantidade</th><th>Disponível após</th><th>Observação</th></tr></thead><tbody>{movements.map(m => <tr key={m.id}><td>{new Date(m.createdAt).toLocaleString('pt-BR')}</td><td>{m.profile.pool.name}</td><td>{m.profile.name}</td><td>{labels[m.type] || m.type}</td><td>{m.quantity}</td><td>{m.availableAfter}</td><td>{m.notes || '-'}</td></tr>)}{!movements.length && <tr><td colSpan={7}><div className="empty-state">Nenhuma movimentação.</div></td></tr>}</tbody></table></div><div className="stock-pagination"><button className="secondary" disabled={movementPage === 1} onClick={() => setMovementPage(movementPage - 1)}>Anterior</button><span>Página {movementPage} | {movementTotal} registros</span><button className="secondary" disabled={movementPage * 50 >= movementTotal} onClick={() => setMovementPage(movementPage + 1)}>Próxima</button></div></section>}
+    {tab === 'movements' && <section className="card section-card"><div className="section-heading"><div><h2>{isComponents ? 'Movimentações de componentes' : 'Movimentações de estoque'}</h2><p>{isComponents ? 'Histórico dos Setores aos quais você tem acesso, somente dos cadastros deste módulo.' : 'Histórico dos itens por quantidade. Para patrimônios individuais, abra Detalhes / histórico na aba Itens com patrimônio.'}</p></div></div><div className="table-wrap"><table><thead><tr><th>Data</th><th>Setor</th><th>Perfil</th><th>Operação</th><th>Quantidade</th><th>Disponível após</th><th>Observação</th></tr></thead><tbody>{movements.map(m => <tr key={m.id}><td>{new Date(m.createdAt).toLocaleString('pt-BR')}</td><td>{m.profile.pool.name}</td><td>{m.profile.name}</td><td>{labels[m.type] || m.type}</td><td>{m.quantity}</td><td>{m.availableAfter}</td><td>{m.notes || '-'}</td></tr>)}{!movements.length && <tr><td colSpan={7}><div className="empty-state">Nenhuma movimentação.</div></td></tr>}</tbody></table></div><div className="stock-pagination"><button className="secondary" disabled={movementPage === 1} onClick={() => setMovementPage(movementPage - 1)}>Anterior</button><span>Página {movementPage} | {movementTotal} registros</span><button className="secondary" disabled={movementPage * 50 >= movementTotal} onClick={() => setMovementPage(movementPage + 1)}>Próxima</button></div></section>}
 
     {categoryEditor && <div className="modal-backdrop"><div className="modal-card"><div className="modal-heading"><div><h2>Editar categoria</h2><p>Altere o nome, a descrição ou a posição da categoria na hierarquia.</p></div><button type="button" className="modal-close" onClick={() => setCategoryEditor(null)}>×</button></div>
       <form className="stack-form" onSubmit={saveCategory}>

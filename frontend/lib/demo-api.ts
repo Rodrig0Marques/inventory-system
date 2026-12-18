@@ -1,5 +1,6 @@
 import { DEMO_TOKEN, isLocalDemoEnabled } from './demo-mode';
 import { getToken, type SessionUser } from './session';
+import { descendantIds } from './inventory';
 
 const user: SessionUser = {
   id: 'demo-admin', name: 'Administrador Local', email: 'admin@local.test',
@@ -52,9 +53,19 @@ const profiles = [
 
 function poolSummary(pool: typeof pools[number]) {
   const items = profiles.filter(profile => profile.poolId === pool.id);
-  const summary = (kind: string) => { const total = items.filter(p => p.kind === kind).reduce((sum, p) => sum + p.total, 0); return { total, available: total, installed: 0 }; };
-  return { ...pool, _count: { ...pool._count, folders: folders.filter(f => f.poolId === pool.id).length }, categoryCount: new Set(items.map(profile => profile.categoryId)).size, stock: summary('STOCK_ITEM'), components: summary('COMPONENT'), unclassified: summary('UNCLASSIFIED') };
+  const patrimonial = demoAssets.filter(a => a.poolId === pool.id && a.stockEnteredAt);
+  const summary = (kind: string) => { const total = items.filter(p => p.kind === kind).reduce((sum, p) => sum + p.total, 0); return { total: total + (kind === 'STOCK_ITEM' ? patrimonial.length : 0), available: total + (kind === 'STOCK_ITEM' ? patrimonial.filter(a => a.status === 'AVAILABLE').length : 0), installed: 0 }; };
+  return { ...pool, _count: { ...pool._count, assets: demoAssets.filter(a => a.poolId === pool.id && !a.stockEnteredAt).length, folders: folders.filter(f => f.poolId === pool.id).length }, categoryCount: new Set(items.map(profile => profile.categoryId)).size, stock: summary('STOCK_ITEM'), components: summary('COMPONENT'), unclassified: summary('UNCLASSIFIED') };
 }
+
+const demoAssets = [
+  { id: 'demo-asset-ready', patrimonyNumber: 'DEMO-001', status: 'AVAILABLE', responsible: null, stockEnteredAt: null, stockCategoryId: null, stockFolderId: null },
+  { id: 'demo-asset-used', patrimonyNumber: 'DEMO-002', status: 'IN_USE', responsible: 'Pessoa de exemplo', stockEnteredAt: null, stockCategoryId: null, stockFolderId: null },
+  { id: 'demo-stock-ready', patrimonyNumber: 'DEMO-003', status: 'AVAILABLE', responsible: null, stockEnteredAt: '2026-12-18T12:00:00.000Z', stockCategoryId: 'demo-fone', stockFolderId: 'demo-stock-bancada' },
+  { id: 'demo-stock-used', patrimonyNumber: 'DEMO-004', status: 'IN_USE', responsible: 'Pessoa de exemplo', stockEnteredAt: '2026-12-18T12:00:00.000Z', stockCategoryId: 'demo-fone', stockFolderId: 'demo-stock-bancada' },
+].map(a => ({ name: 'Fone USB de demonstração', manufacturer: 'Exemplo', model: 'USB', description: 'Item fictício para visualizar o fluxo de envio ao Estoque.', poolId: pools[0].id, pool: pools[0], categoryId: 'demo-geral', category: categories.find(c => c.id === 'demo-geral')!, folderId: 'demo-bancada', folder: folders.find(f => f.id === 'demo-bancada')!, purchasePrice: 100, location: 'Matriz', archivedAt: null, customValues: [], movements: [], ...a,
+  stockCategory: categories.find(c => c.id === a.stockCategoryId) || null, stockFolder: folders.find(f => f.id === a.stockFolderId) || null,
+}));
 
 export async function demoApi<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!isLocalDemoEnabled()) throw new Error('Demonstração local desabilitada.');
@@ -95,13 +106,24 @@ export async function demoApi<T>(path: string, options: RequestInit = {}): Promi
     case '/categories': result = categories.filter(c => url.searchParams.get('kind') === 'ALL' || c.itemKind === (url.searchParams.get('kind') && url.searchParams.get('kind') !== 'GENERAL' ? url.searchParams.get('kind') : null)); break;
     case '/stock/catalog': result = { categories: stockCategories, profiles: scopedProfiles, totals }; break;
     case '/stock/movements': result = { items: [], total: 0 }; break;
-    case '/assets/summary': result = { total: 0, totalValue: 0, byStatus: [], countsAreGlobal: true }; break;
-    case '/assets':
+    case '/assets/summary': result = { total: 2, totalValue: 200, byStatus: [{ status: 'AVAILABLE', _count: { _all: 1 } }, { status: 'IN_USE', _count: { _all: 1 } }], countsAreGlobal: true }; break;
+    case '/assets': {
+      const area = url.searchParams.get('area') || 'assets', status = url.searchParams.get('status'), categoryId = url.searchParams.get('categoryId'), search = (url.searchParams.get('search') || '').toLocaleLowerCase();
+      const categoryIds = categoryId ? descendantIds(categories, categoryId) : null;
+      const folderIds = folderId ? descendantIds(folders, folderId) : null;
+      const items = demoAssets.filter(a => (area === 'all' || Boolean(a.stockEnteredAt) === (area === 'stock')) && (!poolId || a.poolId === poolId) && (!status || a.status === status) && (!categoryIds || categoryIds.has((area === 'stock' ? a.stockCategoryId : a.categoryId) || '')) && (!folderIds || folderIds.has((area === 'stock' ? a.stockFolderId : a.folderId) || '')) && [a.name, a.patrimonyNumber, a.responsible, a.manufacturer, a.model].some(v => (v || '').toLocaleLowerCase().includes(search)) && url.searchParams.get('archived') !== 'true');
+      const page = Number(url.searchParams.get('page') || 1), pageSize = Number(url.searchParams.get('pageSize') || 25);
+      const available = items.filter(a => a.status === 'AVAILABLE').length, inUse = items.filter(a => a.status === 'IN_USE').length;
+      result = { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, pageSize, summary: { total: items.length, available, inUse, other: items.length - available - inUse } }; break;
+    }
     case '/audit': result = { items: [], total: 0 }; break;
     case '/users': result = [{ ...user, permissions: [], poolAccess: pools.map(pool => ({ poolId: pool.id, pool })), createdAt: '2026-12-17T12:00:00.000Z', updatedAt: '2026-12-17T12:00:00.000Z' }]; break;
     case '/non-patrimonial':
     case '/imports': result = []; break;
     default: {
+      const asset = demoAssets.find(a => url.pathname === `/assets/${a.id}`);
+      if (asset) { result = asset; break; }
+      if (demoAssets.some(a => url.pathname === `/stock/assets/${a.id}/components`)) { result = []; break; }
       const pool = pools.find(item => url.pathname === `/pools/${item.id}`);
       if (!pool) throw new Error('Esta consulta não está disponível na demonstração local.');
       result = poolSummary(pool);
